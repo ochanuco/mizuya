@@ -47,7 +47,7 @@ const setup = async () => {
 		}),
 		remember: async () => {},
 		standupDone: async () => {},
-		preamble: "",
+		preamble: async () => "",
 		botUserId: BOT,
 		system: d.api,
 		systemUserId: "mizuya-bot",

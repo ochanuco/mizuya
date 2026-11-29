@@ -166,8 +166,8 @@ export type SeatPartner = {
 	/** 返事・投稿・タグ・リアクション・入力中の表示をこの bot で書く。 */
 	discord: DiscordApi;
 	botUserId: string;
-	/** 新しい席に最初に渡す前置き（人格、仕事のしかた、引き継ぎの指示）。 */
-	preamble: string;
+	/** 新しい席に最初に渡す前置き（人格、仕事のしかた、引き継ぎの指示）。人格の版を席ごとに読むので、席を作るたびに呼ぶ。 */
+	preamble: () => Promise<string>;
 };
 
 export type IntakeDeps = {
@@ -213,8 +213,8 @@ export type IntakeDeps = {
 		kind: RunKind,
 		partner: PartnerId,
 	) => Promise<void>;
-	/** 新しい席に最初に渡す前置き（人格、仕事のしかた、引き継ぎの指示）。 */
-	preamble: string;
+	/** 新しい席に最初に渡す前置き（人格、仕事のしかた、引き継ぎの指示）。席を作るたびに呼ぶ。 */
+	preamble: () => Promise<string>;
 	/** Yukarin の bot のユーザー。 */
 	botUserId: string;
 	/** Akarin の席。あれば Akarin 宛ての依頼に Codex CLI の席を作る。無ければすべて Yukarin が受ける。 */
@@ -1315,7 +1315,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			: await deps.engine.startSeat({
 					name: seatNameOf(threadId),
 					title,
-					spec: seatSpec(speaker(partner).preamble, noted),
+					spec: seatSpec(await speaker(partner).preamble(), noted),
 					agent,
 					model,
 					prepare,
