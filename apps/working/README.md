@@ -2,7 +2,7 @@
 
 Working（仕事）を受け持つコンテナ。Claude CLI、Codex CLI、hishaku の CLI `hs`、Working 受付を 1 つの Linux コンテナで動かす。仕事フォーラムの投稿 1 件に席（worktree と、そこで `hs turn` が 1 ターンずつ回す CLI agent）を 1 つ付け、Yukarin の人格の Claude CLI か、Akarin の人格の Codex CLI で作業させる（「Akarin の席」の節）。受付は agent の中身には触れず、Discord と `hs turn` の間で言葉を運ぶ。
 
-記憶と人格の正本は yunomi（`ochanuco/yunomi`）にある。Working は yunomi の Worker の記憶の口（`/v1/partners/:partnerId/working/memory`）と席の出来事の口（`/v1/partners/:partnerId/working/events`）を HTTP で使い、人格の元ファイルは image の build で yunomi の `partners/` から取り込む（「人格」の節）。
+記憶と人格の正本は yunomi（`ochanuco/yunomi`）にある。Working は yunomi の Worker の記憶の口（`/v1/partners/:partnerId/working/memory`）と席の出来事の口（`/v1/partners/:partnerId/working/events`）を HTTP で使い、人格は人格の口（`/v1/partners/:partnerId/working/persona`）から読み、使えないときは image の build で yunomi の `partners/` から取り込んだ版を使う（「人格」の節）。
 
 ## 中身
 
@@ -10,7 +10,7 @@ Working（仕事）を受け持つコンテナ。Claude CLI、Codex CLI、hishak
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Dockerfile`                    | Debian に Claude CLI、Codex CLI（`CODEX_VERSION` で固定）、hishaku の CLI `hs`（`HS_VERSION` で固定）、`gh`、mise と依存のビルドに要る OS のパッケージを入れる。人格の元ファイル、引き継ぎの指示、取り消せない操作を止める hook も入れる |
 | `mise/config.toml`              | 席の既定の道具（node、pnpm、uv、jq）。`/etc/mise/config.toml` に置く                                                                                                                                                                     |
-| `persona.sh`                    | image に入れた人格の元ファイル `~/persona/<パートナー>`（引数、既定は `yukarin`）の `identity/*.md`・`profile.yaml`・`examples.yaml` を連結し、席の agent に渡す人格として標準出力に出す                                                 |
+| `persona.sh`                    | image に入れた人格の元ファイル `~/persona/<パートナー>`（引数、既定は `yukarin`）の `identity/*.md`・`profile.yaml`・`examples.yaml` を連結し、人格の口が使えないときの人格として標準出力に出す                                          |
 | `compose.example.yaml`          | 常駐させるときの compose の雛形                                                                                                                                                                                                          |
 | `src/`                          | Working 受付（`@mizuya/working`）。mizuya の bot で Gateway から仕事チャンネルを読み、Worker の受け箱からボタンを受け、Discord REST と `hs turn` の席で作業する                                                                          |
 | `src/memory-cli/`               | 記憶の道具 `yunomi-memory`。Worker の Working の記憶の口を読み書きする。node の組み込みだけで書き、`/opt/yunomi-memory/` に置いて node で直接動かす                                                                                      |
@@ -142,7 +142,7 @@ Mac で `hs open <番号>`（`hs resume`）を打つと、席が借りていれ�
 - 人格の作業は担当の席の人格の bot（ゆかりん・あかりん）、システムの介入は mizuya の bot で書く。人格の bot が書くのは、席の返事、投稿（朝会・見回り・GitHub の出来事・活動ログを含む）、タグ、リアクション、入力中の表示。mizuya の bot が書くのは、許可・却下・不要・取り戻すのボタンが付いたメッセージと、Mac への貸し出しの知らせ。ボタンは、それを求める人格の発言のすぐ後に、押し方を添えて出す。`不要` のボタンは、朝会・見回り・見張り・GitHub の出来事が立てる投稿に、立てるときに 1 度だけ付ける。席の `決めてほしい` の返事には付けない（止めた操作の許可を求めるときだけ、許可・却下に並べて付ける）。ボタンの custom_id には `working:` を頭に付け、mizuya の Worker がこれで受け箱に回す。
 - 投稿の最初の人格の発言では、依頼者にメンションして通知する。仕事テキストチャンネルの依頼から立てた投稿は「<依頼者> さんからの依頼」の発言、フォーラムに直接立てた投稿は席の最初の返事、朝会・見回り・GitHub の出来事の投稿は最初の発言で持ち主（`WORKING_OWNER_DISCORD_USER_IDS` の先頭）にメンションする。通知するのはその人だけ。
 - タグ・リアクション・入力中の表示・読み取りは mizuya の bot で行う。
-- Akarin の席は Codex CLI で動き、前置きの人格は `persona.sh akarin`、記憶の読み書きは Akarin の記憶（`/v1/partners/akarin/working/memory`）にする。
+- Akarin の席は Codex CLI で動き、前置きの人格は人格の口の Akarin の版（使えなければ `persona.sh akarin`）、記憶の読み書きは Akarin の記憶（`/v1/partners/akarin/working/memory`）にする。
 - Codex は `hs turn` から `-s danger-full-access` で走らせる（`codex exec` には `-a` が無く、承認を求めない）。`/ai` でモデルを選んだ投稿は、`-m gpt-5.6-<モデル>` を付ける。番号の無い止めた席は `--continue` で起こし、作業ディレクトリの最新の会話を選ぶので、投稿ごとの worktree で前の会話のまま続く。
 - Codex は worktree の信頼を元のリポジトリで引く。受付は起動時に、席の元のリポジトリ（`SEATS_REPO` の realpath）を `CODEX_HOME/config.toml` の `[projects."<path>"]` に `trust_level = "trusted"` で足す（表が無いときだけ）。
 - 朝会は Yukarin だけが行う。
@@ -166,7 +166,7 @@ Mac で `hs open <番号>`（`hs resume`）を打つと、席が借りていれ�
 
 ### 席の Claude に渡すもの
 
-新しい席の spec は、`persona.sh` の出力、仕事のしかた（`src/prompts.ts` の `WORKING_INSTRUCTIONS`）、Mac への引き継ぎの手順（`handoff/prompt.md`）、申し送りの雛形（`handoff/issue-template.md`）を連結した前置きに、hishaku の番号（あれば）と、投稿で頼まれたこと（完了のあとなら投稿のこれまでのやりとり）を続けたもの。完了のあとに hishaku から前の会話のまま続けられたときは、前置きとやりとりを付けず、番号と新しい返事だけを渡す。
+新しい席の spec は、人格（「人格」の節）、仕事のしかた（`src/prompts.ts` の `WORKING_INSTRUCTIONS`）、Mac への引き継ぎの手順（`handoff/prompt.md`）、申し送りの雛形（`handoff/issue-template.md`）を連結した前置きに、hishaku の番号（あれば）と、投稿で頼まれたこと（完了のあとなら投稿のこれまでのやりとり）を続けたもの。完了のあとに hishaku から前の会話のまま続けられたときは、前置きとやりとりを付けず、番号と新しい返事だけを渡す。
 
 仕事のしかたには、投稿への返事はターンの最後のメッセージに書くこと、途中で聞きたいことは `hs ask` で聞くこと、途中経過は `hs status` で書くこと、返事の最後の行に状態を書くことを入れてある。
 
@@ -584,11 +584,12 @@ docker exec <コンテナ名> codex login status
 
 ## 人格
 
-席の agent に渡す人格は、yunomi の `partners/yukarin` と `partners/akarin` の `identity/`・`profile.yaml`・`examples.yaml` をそのまま使う。Dockerfile の `persona` stage が、`YUNOMI_REF`（yunomi のコミット SHA）の版を git から取り込み、`~/persona/<パートナー>/` に置く。
+席の agent に渡す人格は、yunomi の Worker の人格の口（`/v1/partners/:partnerId/working/persona`、yunomi の `docs/working-persona-api.md`）から、席を作るたびに読む。Talking が今使っている版（Langfuse の label で選ばれた版）で、本文（identity、話し方、価値観・境界）と会話例が返る。受付は「非公式ファンメイドの人格」の枠を付けて席の前置きにし、どの版で席を作ったか（`source`、`version`、`personaHash`）を `seat persona` のログに残す。接続には記憶の口と同じ `YUNOMI_URL` と service token を使う。
 
-- `persona.sh` が起動時にそれを連結して席の前置きにする。
-- 朝会と見回りを止める時間帯は、Yukarin の `profile.yaml` の `living_rhythm.typical_sleep` から読む。読めなければ受付は起動しない。
-- `YUNOMI_REF` は Renovate が yunomi の main に追従して上げる PR を立てる（`renovate.json5` の `yunomi persona`）。人格を直したら、その PR をマージすると image が作り直される。
+人格の口が使えないとき（接続情報が無い、Worker が落ちている、応答の形が違う）は、image の版に落ちる。Dockerfile の `persona` stage が `YUNOMI_REF`（yunomi のコミット SHA）の `partners/yukarin` と `partners/akarin` の `identity/`・`profile.yaml`・`examples.yaml` を `~/persona/<パートナー>/` に置き、`persona.sh` がそれを連結する。
+
+- 朝会と見回りを止める時間帯は、Yukarin の `profile.yaml` の `living_rhythm.typical_sleep` から読む。人格の口は設定値を返さないので、これは image の版から読む。読めなければ受付は起動しない。
+- `YUNOMI_REF` は Renovate が yunomi の main に追従して上げる PR を立てる（`renovate.json5` の `yunomi persona`）。
 
 ## 試し方
 

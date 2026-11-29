@@ -41,6 +41,7 @@ import { createLogger } from "./logger.ts";
 import { createMacStateServer, openMacStateStore } from "./mac-state.ts";
 import { credentialsPathOf } from "./memory-cli/cli.ts";
 import { openPatrolStore } from "./patrol.ts";
+import { createPersonaLoader } from "./persona.ts";
 import { readTypicalSleep } from "./persona-profile.ts";
 import { buildSeatPreamble } from "./prompts.ts";
 import { startRepoMapSync } from "./repo-map/sync.ts";
@@ -115,11 +116,18 @@ const issueTemplate = await readFile(
 	join(cfg.handoffDir, "issue-template.md"),
 	"utf8",
 );
-const preamble = buildSeatPreamble({
-	persona: await personaOf([]),
-	handoffPrompt,
-	issueTemplate,
+const yukarinPersona = createPersonaLoader({
+	partner: "yukarin",
+	connection: cfg.memory,
+	fallback: () => personaOf([]),
+	logger,
 });
+const preamble = async () =>
+	buildSeatPreamble({
+		persona: await yukarinPersona(),
+		handoffPrompt,
+		issueTemplate,
+	});
 
 // yunomi-memory はこのファイルから接続情報を読む。Claude CLI の環境変数に service token を載せないため
 const credentialsPath = credentialsPathOf(cfg.stateDir);
@@ -170,6 +178,12 @@ const akarin: SeatPartner | null = await (async () => {
 		return null;
 	}
 	const akarinDiscord = createDiscordRest({ token, logger });
+	const akarinPersona = createPersonaLoader({
+		partner: "akarin",
+		connection: cfg.memory,
+		fallback: () => personaOf(["akarin"]),
+		logger,
+	});
 	const akarinMe = await akarinDiscord.me();
 	if (!akarinMe.ok) {
 		logger.error("akarin discord login failed; akarin seats disabled", {
@@ -180,12 +194,13 @@ const akarin: SeatPartner | null = await (async () => {
 	return {
 		discord: akarinDiscord,
 		botUserId: akarinMe.value.id,
-		preamble: buildSeatPreamble({
-			persona: await personaOf(["akarin"]),
-			handoffPrompt,
-			issueTemplate,
-			partnerName: "Akarin",
-		}),
+		preamble: async () =>
+			buildSeatPreamble({
+				persona: await akarinPersona(),
+				handoffPrompt,
+				issueTemplate,
+				partnerName: "Akarin",
+			}),
 	};
 })();
 

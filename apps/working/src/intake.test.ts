@@ -135,7 +135,7 @@ const setup = async (
 			? {
 					discord: asBot(d.api, writes.akarin),
 					botUserId: AKARIN_BOT,
-					preamble: AKARIN_PREAMBLE,
+					preamble: async () => AKARIN_PREAMBLE,
 				}
 			: null,
 		engine: o.engine,
@@ -166,7 +166,7 @@ const setup = async (
 		standupDone: async (text, blocked, kind, partner) => {
 			standup.push({ text, blocked: blocked.length, kind, partner });
 		},
-		preamble: PREAMBLE,
+		preamble: async () => PREAMBLE,
 		botUserId: BOT,
 		system: asBot(sys.api, writes.system),
 		systemUserId: SYSTEM_BOT,
