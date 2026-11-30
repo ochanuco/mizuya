@@ -39,7 +39,7 @@ export type WorkingPr = {
 };
 export type RenovatePr = WorkingPr & {
 	onboarding: boolean;
-	ci: "success" | "failure" | "pending";
+	ci: "success" | "failure" | "pending" | "unknown";
 	mergeable: string;
 	merge_state: string;
 };
@@ -148,20 +148,29 @@ const renovatePrSchema = v.array(
 		isDraft: v.optional(v.boolean()),
 		mergeable: v.optional(v.string()),
 		mergeStateStatus: v.optional(v.string()),
-		statusCheckRollup: v.optional(
-			v.array(
-				v.object({
-					status: v.nullish(v.string()),
-					conclusion: v.nullish(v.string()),
-					state: v.nullish(v.string()),
-				}),
-			),
-		),
+		headRefOid: v.string(),
 	}),
 );
-type Rollup = NonNullable<
-	v.InferOutput<typeof renovatePrSchema>[number]["statusCheckRollup"]
->;
+// 席のトークン（fine-grained PAT）は Checks を読めず、statusCheckRollup と check-runs は 403 になる。
+// CI の結果は、読める Actions の run と commit status から決める
+const actionRunsSchema = v.object({
+	workflow_runs: v.array(
+		v.object({
+			workflow_id: v.number(),
+			event: v.string(),
+			status: v.nullish(v.string()),
+			conclusion: v.nullish(v.string()),
+		}),
+	),
+});
+const commitStatusSchema = v.object({
+	statuses: v.array(v.object({ context: v.string(), state: v.string() })),
+});
+type Rollup = readonly {
+	status?: string | null;
+	conclusion?: string | null;
+	state?: string | null;
+}[];
 
 const RENOVATE_LOGIN = "renovate[bot]";
 const CHECK_FAILED = new Set([
@@ -173,7 +182,7 @@ const CHECK_FAILED = new Set([
 	"STARTUP_FAILURE",
 ]);
 
-/** CheckRun は status と conclusion、StatusContext は state だけを持つ。 */
+/** Actions の run は status と conclusion、commit status は state だけを持つ。 */
 export const ciOf = (rollup: Rollup): "success" | "failure" | "pending" => {
 	let pending = false;
 	for (const c of rollup) {
@@ -511,6 +520,37 @@ export const gatherStandupMaterials = async (
 		workingPrs = perRepo.flat();
 	}
 
+	const ciAt = async (repo: string, sha: string): Promise<RenovatePr["ci"]> => {
+		const [runs, status] = await Promise.all([
+			run(
+				`${repo} の ${sha} の Actions`,
+				"gh",
+				["api", `repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`],
+				actionRunsSchema,
+			),
+			run(
+				`${repo} の ${sha} の commit status`,
+				"gh",
+				["api", `repos/${repo}/commits/${sha}/status`],
+				commitStatusSchema,
+			),
+		]);
+		if (failed(runs) || failed(status)) return "unknown";
+		// 同じ workflow を同じ event で走らせ直した run は、新しいもの（先頭）だけを見る
+		const latest = new Map<string, (typeof runs.workflow_runs)[number]>();
+		for (const w of runs.workflow_runs) {
+			const key = `${w.workflow_id}/${w.event}`;
+			if (!latest.has(key)) latest.set(key, w);
+		}
+		return ciOf([
+			...[...latest.values()].map((w) => ({
+				status: w.status?.toUpperCase() ?? null,
+				conclusion: w.conclusion?.toUpperCase() ?? null,
+			})),
+			...status.statuses.map((s) => ({ state: s.state.toUpperCase() })),
+		]);
+	};
+
 	// Renovate の PR は CI とコンフリクトの状態が要る。search はそれを返さないので、repo ごとに引く
 	let renovatePrs: StandupMaterials["github"]["renovate_prs"];
 	if (failed(openPrs)) {
@@ -538,27 +578,27 @@ export const gatherStandupMaterials = async (
 						"--author",
 						"app/renovate",
 						"--json",
-						"number,title,url,headRefName,isDraft,mergeable,mergeStateStatus,statusCheckRollup",
+						"number,title,url,headRefName,isDraft,mergeable,mergeStateStatus,headRefOid",
 						"--limit",
 						"50",
 					],
 					renovatePrSchema,
 				);
-				return failed(r)
-					? [{ repo, ...r }]
-					: r.map((p) => ({
-							repo,
-							number: p.number,
-							title: p.title,
-							url: p.url,
-							branch: p.headRefName,
-							draft: p.isDraft ?? false,
-							// Renovate を入れる最初の PR。入れるかどうかは持ち主が決める
-							onboarding: p.headRefName === "renovate/configure",
-							ci: ciOf(p.statusCheckRollup ?? []),
-							mergeable: p.mergeable ?? "UNKNOWN",
-							merge_state: p.mergeStateStatus ?? "UNKNOWN",
-						}));
+				if (failed(r)) return [{ repo, ...r }];
+				const cis = await Promise.all(r.map((p) => ciAt(repo, p.headRefOid)));
+				return r.map((p, i) => ({
+					repo,
+					number: p.number,
+					title: p.title,
+					url: p.url,
+					branch: p.headRefName,
+					draft: p.isDraft ?? false,
+					// Renovate を入れる最初の PR。入れるかどうかは持ち主が決める
+					onboarding: p.headRefName === "renovate/configure",
+					ci: cis[i] ?? "unknown",
+					mergeable: p.mergeable ?? "UNKNOWN",
+					merge_state: p.mergeStateStatus ?? "UNKNOWN",
+				}));
 			}),
 		);
 		renovatePrs = perRepo.flat();

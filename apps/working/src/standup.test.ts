@@ -683,7 +683,7 @@ describe("gatherStandupMaterials", () => {
 		expect(m.memory).toEqual({ unavailable: "記憶 を取れなかった" });
 	});
 
-	it("Renovate の PR は repo ごとに CI とコンフリクトの状態を引く", async () => {
+	it("Renovate の PR は repo ごとにコンフリクトの状態を引き、CI は Actions の run と commit status で決める", async () => {
 		const run = vi.fn(async (bin: string, args: readonly string[]) => {
 			const line = `${bin} ${args.join(" ")}`;
 			if (line.startsWith("gh search prs"))
@@ -712,19 +712,76 @@ describe("gatherStandupMaterials", () => {
 							headRefName: "renovate/tooling-non-major",
 							mergeable: "CONFLICTING",
 							mergeStateStatus: "DIRTY",
-							statusCheckRollup: [
-								{ status: "COMPLETED", conclusion: "SUCCESS" },
-								{ state: "SUCCESS" },
-							],
+							headRefOid: "sha5",
 						},
 						{
 							number: 1,
 							title: "Configure Renovate",
 							url: "u1",
 							headRefName: "renovate/configure",
+							headRefOid: "sha1",
+						},
+						{
+							number: 7,
+							title: "Update node",
+							url: "u7",
+							headRefName: "renovate/node",
+							headRefOid: "sha7",
 						},
 					]),
 				};
+			// 走らせ直して通った run（先頭）があれば、前の失敗は見ない
+			if (line === "gh api repos/o/a/actions/runs?head_sha=sha5&per_page=100")
+				return {
+					code: 0,
+					stderr: "",
+					stdout: JSON.stringify({
+						workflow_runs: [
+							{
+								workflow_id: 1,
+								event: "pull_request",
+								status: "completed",
+								conclusion: "success",
+							},
+							{
+								workflow_id: 1,
+								event: "pull_request",
+								status: "completed",
+								conclusion: "failure",
+							},
+							{
+								workflow_id: 2,
+								event: "pull_request",
+								status: "completed",
+								conclusion: "skipped",
+							},
+						],
+					}),
+				};
+			if (line === "gh api repos/o/a/commits/sha5/status")
+				return {
+					code: 0,
+					stderr: "",
+					stdout: JSON.stringify({
+						statuses: [{ context: "c", state: "success" }],
+					}),
+				};
+			if (line === "gh api repos/o/a/actions/runs?head_sha=sha1&per_page=100")
+				return {
+					code: 0,
+					stderr: "",
+					stdout: JSON.stringify({ workflow_runs: [] }),
+				};
+			if (line === "gh api repos/o/a/commits/sha1/status")
+				return {
+					code: 0,
+					stderr: "",
+					stdout: JSON.stringify({
+						statuses: [{ context: "c", state: "pending" }],
+					}),
+				};
+			if (line.startsWith("gh api repos/o/a/actions/runs?head_sha=sha7"))
+				return { code: 1, stderr: "HTTP 403", stdout: "" };
 			return { code: 0, stdout: "[]", stderr: "" };
 		});
 		const m = await gatherStandupMaterials({
@@ -748,7 +805,8 @@ describe("gatherStandupMaterials", () => {
 				merge_state: "DIRTY",
 				onboarding: false,
 			}),
-			expect.objectContaining({ number: 1, onboarding: true }),
+			expect.objectContaining({ number: 1, onboarding: true, ci: "pending" }),
+			expect.objectContaining({ number: 7, ci: "unknown" }),
 		]);
 	});
 });
