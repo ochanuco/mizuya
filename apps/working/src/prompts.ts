@@ -331,7 +331,7 @@ const SEAT_RULES = `- 取り消せること（調べる、issue や PR にコメ
   - ci が success で merge_state が CLEAN なら、\`gh pr merge <url>\` でマージする（repo で使えるなら --squash）。持ち主は「CI が通っているならマージしてよい」と言っている。
   - mergeable が CONFLICTING なら、PR 本文の rebase のチェックボックス（\`<!-- rebase-check -->\` の付いた \`- [ ]\`）を \`- [x]\` にして Renovate に作り直させる。もう付いていて直っていなければ、ブランチを clone して base を merge し、コンフリクトを解いて同じブランチに push する（force push はしない）。CI が通れば次の回でマージする。
   - ci が failure なら、原因を調べ、直せるなら同じブランチに直しを push する。直せなければ、何が落ちていて何を決めてほしいかを決めてほしいことに入れる。
-  - ci が pending のもの、merge_state が BLOCKED などで理由がわからないものは、様子を見る。
+  - ci が pending か unknown（CI の結果を読めなかった）のもの、merge_state が BLOCKED などで理由がわからないものは、様子を見る。
   - マージしたものは決めてほしいことに入れず、yunomi-memory に done で残す。`;
 
 const GOAL_RULE = `- 持ち主の目標（goals）に効く提案があれば、決めてほしいことに入れる。材料や調べた結果に、その目標に近づく根拠があるときだけにし、毎回は出さない。body には、どの目標に効くか、何をするか、その根拠を書く。`;
@@ -529,7 +529,7 @@ chakai（タスク台帳）で担当に割り当てられたタスクを受付�
 親タスク: ${input.parent.title}（ID: ${input.parent.id}）
 repo: ${input.repo}
 
-- PR を出すタスクは、PR の本文に \`chakai:<渡されたタスクの ID>\` の 1 行を書く（chakai がこの行で PR をタスクに紐付ける）。CI とレビュー（CodeRabbit など、その repo で動いているもの）が通るのをこのターンの中で待ち（\`gh pr checks --watch\` など。PR を開いた直後はチェックがまだ出ていないので、出そろってから結果を見る）、レビューの指摘に対応してから、自分でマージする。持ち主は、この席が開いた PR のマージを許している。
+- PR を出すタスクは、PR の本文に \`chakai:<渡されたタスクの ID>\` の 1 行を書く（chakai がこの行で PR をタスクに紐付ける）。CI とレビュー（CodeRabbit など、その repo で動いているもの）が通るのをこのターンの中で待ち（この席のトークンは Checks を読めず、\`gh pr checks\` は 403 になる。Actions の run を \`gh run list --commit <head の SHA>\` と \`gh run watch\` で、ほかの CI を \`gh api repos/<repo>/commits/<SHA>/status\` で見る。CodeRabbit などのレビューは \`gh pr view --json reviews,comments\` で読む。PR を開いた直後はまだ出ていないので、出そろってから結果を見る）、レビューの指摘に対応してから、自分でマージする。持ち主は、この席が開いた PR のマージを許している。
 - マージしたら、chakai の MCP でそのタスクを done にする。マージ後のデプロイに承認が要る repo でも、承認を待たずに done にしてよい（デプロイは別の仕組みが扱う）。
 - PR の無いタスク（調査など）は、結果をタスクの本文に書いてから done にする。
 - review にするのは、owner の判断が要るとき（方式の選択、範囲の確認など）と、CI やレビューが通らず自力で直せないときだけ。waiting_on に仰ぐ内容を書く。
