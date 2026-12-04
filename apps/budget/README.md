@@ -50,4 +50,4 @@ pnpm exec wrangler d1 migrations apply mizuya-budget --remote
 
 ## デプロイ
 
-main への push で `apps/budget` などが変わると、`deploy-budget` workflow が出す。仕組みは root の README の「デプロイ」と同じで、`apps/budget/scripts/deploy.sh` が secret がそろっていることを確かめ、`wrangler deploy` してから `/health` を確かめる。
+main への push で `apps/budget` などが変わると、`deploy-budget` workflow が出す。仕組みは [Worker の README の「デプロイ」](../worker/README.md#デプロイ)と同じで、`apps/budget/scripts/deploy.sh` が secret がそろっていることを確かめ、`wrangler deploy` してから `/health` を確かめる。

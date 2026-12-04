@@ -6,7 +6,7 @@ Working 受付が Discord の投稿をどう席に渡し、席の返事をどう
 
 席のメッセージに付けたボタンは、mizuya の application の Interactions Endpoint URL、つまり mizuya の Worker に届く。Worker はそれを受け箱に置き、受付は `MIZUYA_INBOX_URL` に外向きの WebSocket でつないで受け取る。接続には Access の service token（`MIZUYA_ACCESS_CLIENT_ID` / `MIZUYA_ACCESS_CLIENT_SECRET`）と `Authorization: Bearer <MIZUYA_INBOX_TOKEN>` を付ける。切れている間に押されたボタンは、押してから 15 分までなら次の接続で届く。
 
-受け箱には、ボタンのほかに次のものも届く（形は mizuya の README の「Working の受け箱」）。
+受け箱には、ボタンのほかに次のものも届く（形は [Worker の README の「Working の受け箱」](../../worker/README.md#working-の受け箱)）。
 
 | kind      | 中身                                                      |
 | --------- | --------------------------------------------------------- |
@@ -98,7 +98,7 @@ Working 受付が Discord の投稿をどう席に渡し、席の返事をどう
 
 ## 会話で頼まれた仕事
 
-yunomi の Talking がオーナーに頼まれて了承を得た仕事は、mizuya の Worker の受け箱に kind `work` で届く（形は mizuya の README の「仕事の依頼の口」）。
+yunomi の Talking がオーナーに頼まれて了承を得た仕事は、mizuya の Worker の受け箱に kind `work` で届く（形は [Worker の README の「仕事の依頼の口」](../../worker/README.md#仕事の依頼の口)）。
 
 - `requested_by` が `WORKING_OWNER_DISCORD_USER_IDS` に無い依頼は、投稿を立てずに捨てる。Akarin の席が無いときの `akarin` 宛ても同じく捨てる。
 - 投稿は `partner` の bot で立てる。件名は `title`、本文は「<依頼者> さんから会話で頼まれた仕事」と依頼で、`context_url` があれば「会話: <リンク>」を足す。タグは `作業中` にし、依頼者に通知する。席には依頼の全文と会話のリンクを渡す。
