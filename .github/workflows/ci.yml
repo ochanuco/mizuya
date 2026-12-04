@@ -31,4 +31,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: ochanuco/.github/actions/docs-lint@356ce77efb547c6add159b8af2699552e3a15788 # v1.9.0
+      - uses: ochanuco/.github/actions/docs-lint@91b1de2229f0bb256e6327565d920f26f7e32e8c # v1.9.0
