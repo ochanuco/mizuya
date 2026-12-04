@@ -12,7 +12,16 @@ Mac の Orca の席の状態（worktree と agent の一覧）を、Working の�
 
 ## 送るもの
 
-worktree ごとに、repo、ブランチ、表示名、状態、開いているか、未読か、最後に動いた時刻、紐づく PR（番号・状態・CI）、agent（種類・状態・タスク名・更新時刻）を送る。archive した worktree、パス、端末の出力、agent への prompt は送らない。
+worktree ごとに次のものを送る。
+
+- repo とブランチ
+- 表示名と状態
+- 開いているか、未読か
+- 最後に動いた時刻
+- 紐づく PR（番号・状態・CI）
+- agent（種類・状態・タスク名・更新時刻）
+
+archive した worktree、パス、端末の出力、agent への prompt は送らない。
 
 トークンは `curl` の引数に載せず、標準入力からヘッダーとして渡す。
 
