@@ -19,6 +19,14 @@ type = "command"
 command = "/usr/local/bin/node /opt/mizuya-repo-map/hook.ts"
 timeout = 30
 
+# 席が書き換えた Markdown を、ターンの終わりに textlint・量の上限・軽量モデルの評価で確かめる（ochanuco/.github の actions/docs-lint）
+[[hooks.Stop]]
+
+[[hooks.Stop.hooks]]
+type = "command"
+command = "/usr/local/bin/node /opt/docs-lint/bin/docs-lint.mjs stop"
+timeout = 150
+
 # Bash の出力を縮めるよう、rtk にコマンドを書き換えさせる
 [[hooks.PreToolUse]]
 matcher = "Bash"

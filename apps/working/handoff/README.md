@@ -51,7 +51,11 @@ orca worktree create --repo id:<Orca の repo id> --name handoff-<番号> \
 
 hishaku の番号がある issue は、まず Manager の `GET /v1/sessions/<番号>` で meta を読む（`HISHAKU_URL` と `HISHAKU_ACCESS_CLIENT_ID`・`HISHAKU_ACCESS_CLIENT_SECRET` を使い、ヘッダーは標準入力から curl に渡す）。meta に作業ブランチがあり、入っている `hs` が `pickup.sh` の `HS_OPENS_BRANCH_VERSION` 以上なら、`hs open -y <番号>` が作業ブランチを fetch して worktree `hs-<番号>` を作り、`hs resume <番号>` の端末を立てる。
 
-meta を読めない、作業ブランチが無い、`hs` がそれより古い（`hs --version` が数字の版でないときも含む）ときは、作業ブランチの worktree `hs-<番号>` を先に作っておき、`hs open` がそれを使う。
+次のどれかに当たるときは、作業ブランチの worktree `hs-<番号>` を先に作っておき、`hs open` がそれを使う。
+
+- meta を読めない
+- 作業ブランチが無い
+- `hs` がそれより古い（`hs --version` が数字の版でないときも含む）
 
 ```sh
 orca worktree create --repo id:<Orca の repo id> --name hs-<hishaku の番号> \

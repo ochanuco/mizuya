@@ -29,7 +29,7 @@
 
 ### 閉じる一言
 
-持ち主が手を止めた席（完了して残している、返事を待っている、止めた）に閉じる一言だけを書いたら、席の agent に渡さずにすぐ閉じ、その書き込みに ✅ を付ける。閉じる一言は次のとおりで、前後の空白、大文字小文字、末尾の `。`・`!`・`！` は問わない。
+持ち主が手を止めた席に閉じる一言だけを書いたら、席の agent に渡さずにすぐ閉じ、その書き込みに ✅ を付ける。手を止めた席とは、完了して残している席・返事を待っている席・止めた席を指す。閉じる一言は次のとおりで、前後の空白、大文字小文字、末尾の `。`・`!`・`！` は問わない。
 
 `終了`・`クローズ`・`close`・`閉じて`・`おわり`・`終わり`・`中止`・`キャンセル`・`cancel`・`やめて`・`やめ`
 
@@ -125,6 +125,7 @@ managed settings（`/etc/claude-code/managed-settings.json`、root の持ち物�
 - SessionStart hook（`src/repo-map/hook.ts`）: 手元のリポジトリを含む関連リポジトリセットを出す（[関連リポジトリセット](#関連リポジトリセット)）。
 - `autoMode.allow`: `ochanuco/*` の PR のマージを、auto モードの既定の「Merge Without Review」の対象から外す。持ち主ひとりで回していて、approve する人がいないからだ。持ち主が頼んだマージか、席が頼まれた作業のために開いた PR に限る。`--admin` での必須チェックの回避は外さない。
 - PreToolUse hook（`rtk hook claude`、Bash に限る）: rtk が出力を縮めるよう Bash のコマンドを書き換える。guard と並んで動き、guard が止めればそちらが勝つ。
+- PostToolUse hook（Edit・Write）と Stop hook（`/opt/docs-lint`）: 席が書き換えた Markdown を確かめ、指摘を席に返す。Stop では textlint の error と量の上限に加えて、diff を `claude -p --model haiku` に評価させ、指摘があればターンを続けさせる。中身は ochanuco/.github の `actions/docs-lint` で、image が `DOTGITHUB_REF` の版を取り込む。
 - `extraKnownMarketplaces` と `enabledPlugins`: TokenEconomizer（image の `/opt/tokeneconomizer`）と Langfuse の plugin（`langfuse-observability@langfuse-observability`、image の `/opt/langfuse-observability`）を強制的に有効にする。`allowManagedHooksOnly` の下で plugin の hook が動くのは、managed settings が有効にした plugin に限られるからだ。start.sh が起動のたびに `claude plugin install` で入れる。
   - TokenEconomizer が学んだことは `~/.tokeneconomizer`（work の volume）に残る。
   - Langfuse の plugin は Stop と SessionEnd の hook で、その回の会話を Langfuse に trace として送る。版はコミット SHA で固定し、Renovate が tag と一緒に上げる。キーが無い Claude では何も送らない。hook のログは `~/.claude/state/langfuse_hook.log` に残る。
@@ -150,6 +151,7 @@ Discord のトークン、受け箱の token と service token、`MAC_STATE_TOKE
 - `/etc/codex/requirements.toml`（root の持ち物）で、Claude CLI と同じ PreToolUse hook（`src/guard/hook.ts`）と SessionStart hook（`src/repo-map/hook.ts`）を managed hook として登録し、`allow_managed_hooks_only = true` で作業場所や `CODEX_HOME` の hook を読ませない。managed hook は信頼の確認なしで動く。
 - PreToolUse hook は、Claude の席と同じく秘密情報の読み出し（`~/.codex` の `auth.json` を含む）と、秘密情報や許可の記録の場所への書き込み（`apply_patch` でのファイルの書き換えを含む）を止める。止めた操作の許可の流れは Claude の席と同じ。Codex には auto モードの判定が無いので、取り消せない操作の前に聞くのは `WORKING_INSTRUCTIONS` の指示による。
 - 同じ requirements.toml で、rtk の PreToolUse hook（`rtk hook codex`）と TokenEconomizer の hook も登録する。plugin の hook は `allow_managed_hooks_only` で読まれないので、plugin の `codex-hooks.json` と同じものをここに持つ。plugin は start.sh が起動のたびに `codex plugin add` で入れ直し、skill だけがそちらから来る。
+- 同じ requirements.toml で、docs-lint の Stop hook も登録する。Codex の書き換えは Edit・Write を通らないので、PostToolUse の検査は無く、ターンの終わりにまとめて確かめる。
 - 受付は起動のたびに、`CODEX_HOME/config.toml` の MCP サーバーを書き直す。席の環境変数には秘密を渡さないので、Access のヘッダーは値のまま書き、`~/.codex` の読み出しは hook が止める。
   - `playwright`（代理操作するブラウザ）。`PLAYWRIGHT_*` が欠けていれば消す
   - `chakai`（タスク台帳）。Access のヘッダーに `X-Actor: akarin` を足し、chakai は Akarin の席からの呼び出しと見分ける。`CHAKAI_*` が欠けていれば消す

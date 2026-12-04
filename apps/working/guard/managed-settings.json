@@ -22,6 +22,18 @@
 				]
 			}
 		],
+		"PostToolUse": [
+			{
+				"matcher": "Edit|Write|MultiEdit",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "/usr/local/bin/node /opt/docs-lint/bin/docs-lint.mjs post-tool-use",
+						"timeout": 60
+					}
+				]
+			}
+		],
 		"SessionStart": [
 			{
 				"hooks": [
@@ -41,6 +53,17 @@
 						"type": "command",
 						"command": "/usr/local/bin/node /opt/mizuya-guard/hook.ts",
 						"timeout": 30
+					}
+				]
+			}
+		],
+		"Stop": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "/usr/local/bin/node /opt/docs-lint/bin/docs-lint.mjs stop",
+						"timeout": 150
 					}
 				]
 			}

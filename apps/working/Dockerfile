@@ -28,6 +28,15 @@ RUN for p in yukarin akarin; do \
 		&& cp -R "/partners/$p/identity" "/partners/$p/profile.yaml" "/partners/$p/examples.yaml" "/persona/$p/"; \
 	done
 
+# 席の Claude と Codex が docs を書いたときに検査する hook。正本は ochanuco/.github の actions/docs-lint にあり、版をコミット SHA で固定して取り込む。
+# DOTGITHUB_REF は Renovate が .github の main に追従して上げる。
+FROM node:26.13.1-slim AS docs-lint
+RUN npm install -g corepack@0.36.0 && corepack enable
+# renovate: datasource=git-refs depName=https://github.com/ochanuco/.github currentValue=main
+ARG DOTGITHUB_REF=c724242df4cdac7db8ace8269368195f8dab56cc
+ADD https://github.com/ochanuco/.github.git#${DOTGITHUB_REF}:actions/docs-lint /docs-lint
+RUN cd /docs-lint && pnpm install --frozen-lockfile --prod
+
 FROM debian:bookworm-slim
 
 ARG MISE_VERSION=2026.11.2
@@ -149,6 +158,7 @@ COPY apps/working/src/guard/hook.ts apps/working/src/guard/decide.ts \
 	apps/working/src/guard/operation.ts /opt/mizuya-guard/
 # 席の Claude の SessionStart で、作業中のリポジトリを含むセットを repo-map の写しから出す。
 COPY apps/working/src/repo-map/hook.ts apps/working/src/repo-map/render.ts /opt/mizuya-repo-map/
+COPY --from=docs-lint /docs-lint /opt/docs-lint
 
 # Working の記憶の口を呼ぶ CLI。接続情報は受付が STATE_DIR に書き、この CLI の中でだけ読む。
 COPY apps/working/src/memory-cli/cli.ts apps/working/src/memory-cli/bin.ts /opt/yunomi-memory/
