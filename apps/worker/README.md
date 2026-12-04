@@ -14,7 +14,7 @@ Cloudflare Worker `mizuya`（mizuya.chanu.co）。GitHub Actions の Environment
 | `POST /github/webhook`       | `X-Hub-Signature-256` を検証し、`workflow_job` を処理する。席を動かす出来事は Working の受け箱に置く                     |
 | `POST /discord/interactions` | Ed25519 署名を検証し、PING・ボタン・`/ai` コマンドと依頼の modal を処理する。Working 向けのものは Working の受け箱に置く |
 | `GET /working/inbox`         | Working が受け箱に WebSocket でつなぐ口。Access の service token と `WORKING_INBOX_TOKEN` で確かめる                     |
-| `POST /working/requests`     | yunomi の Worker が会話で頼まれた仕事を受け箱に置く口（[仕事の依頼の口](#仕事の依頼の口)）                                          |
+| `POST /working/requests`     | yunomi の Worker が会話で頼まれた仕事を受け箱に置く口（[仕事の依頼の口](#仕事の依頼の口)）                               |
 | `GET /health`                | 疎通確認                                                                                                                 |
 
 ## Working の受け箱

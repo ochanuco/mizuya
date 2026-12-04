@@ -26,8 +26,8 @@ pnpm run build        # wrangler deploy --dry-run
 
 main への push で、変わった app ごとに GitHub Actions の workflow が出す。
 
-| app            | workflow        | 説明                                                         |
-| -------------- | --------------- | ------------------------------------------------------------ |
-| `apps/worker`  | `deploy`        | [apps/worker/README.md](apps/worker/README.md#デプロイ)      |
-| `apps/working` | `working-image` | [apps/working/README.md](apps/working/README.md#配備)        |
-| `apps/budget`  | `deploy-budget` | [apps/budget/README.md](apps/budget/README.md#デプロイ)      |
+| app            | workflow        | 説明                                                    |
+| -------------- | --------------- | ------------------------------------------------------- |
+| `apps/worker`  | `deploy`        | [apps/worker/README.md](apps/worker/README.md#デプロイ) |
+| `apps/working` | `working-image` | [apps/working/README.md](apps/working/README.md#配備)   |
+| `apps/budget`  | `deploy-budget` | [apps/budget/README.md](apps/budget/README.md#デプロイ) |
