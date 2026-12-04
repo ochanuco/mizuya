@@ -1,5 +1,5 @@
 # コピーして使う。.env.working は commit しない（1Password などから注入する）。
-# 必要な変数は apps/working/README.md の「環境変数」を参照。
+# 必要な変数は apps/working/docs/env.md を参照。
 # gateway とは別の compose project にする。gateway を更新しても Working の作業を止めないため。
 services:
   mizuya-working:
