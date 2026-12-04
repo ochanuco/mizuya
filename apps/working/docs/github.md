@@ -4,7 +4,7 @@ GitHub の出来事、label の付いた issue、chakai のタスクから受付
 
 ## GitHub の出来事
 
-CI の失敗、PR のレビュー、issue と PR のコメントがあると、見回りの時刻を待たずに小さな席を立てる。受付は公開していないので、GitHub の webhook は mizuya の Worker が受けて受け箱に置き（mizuya の README の「Working の受け箱」）、受付はボタンと同じ WebSocket で受け取る。届いてから少し待ち、その間に届いた分をまとめて回す。朝会が有効なときに限り動き、無効なら受け取って捨てる。
+CI の失敗、PR のレビュー、issue と PR のコメントがあると、見回りの時刻を待たずに小さな席を立てる。受付は公開していないので、GitHub の webhook は mizuya の Worker が受けて受け箱に置き（[Worker の README の「Working の受け箱」](../../worker/README.md#working-の受け箱)）、受付はボタンと同じ WebSocket で受け取る。届いてから少し待ち、その間に届いた分をまとめて回す。朝会が有効なときに限り動き、無効なら受け取って捨てる。
 
 - 自分（`GH_TOKEN` の持ち主）と bot のコメント・レビューでは席を立てない。
 - CI の失敗は、いま席の worktree で開いている branch の分を拾う。持ち主が Mac で作業中の branch や Mac に貸した席の branch は、落ちてもすぐには拾わず、まだ落ちていれば見回りが拾う。席も Mac も同じアカウントで push するので、push した人では見分けない。
