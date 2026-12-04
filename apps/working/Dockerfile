@@ -33,7 +33,7 @@ RUN for p in yukarin akarin; do \
 FROM node:26.13.1-slim AS docs-lint
 RUN npm install -g corepack@0.36.0 && corepack enable
 # renovate: datasource=git-refs depName=https://github.com/ochanuco/.github currentValue=main
-ARG DOTGITHUB_REF=91b1de2229f0bb256e6327565d920f26f7e32e8c
+ARG DOTGITHUB_REF=c724242df4cdac7db8ace8269368195f8dab56cc
 ADD https://github.com/ochanuco/.github.git#${DOTGITHUB_REF}:actions/docs-lint /docs-lint
 RUN cd /docs-lint && pnpm install --frozen-lockfile --prod
 
