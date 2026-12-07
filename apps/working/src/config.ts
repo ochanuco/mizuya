@@ -139,7 +139,7 @@ export type WorkingConfig = {
 	memoryBin: string;
 	/** chimera の画像を取る口。3 つそろったときだけ `chimera:` の行の画像を付ける。 */
 	chimera: { url: string; clientId: string; clientSecret: string } | null;
-	/** Akarin の席の Codex に渡す Playwright MCP。3 つそろったときだけ席から使える。 */
+	/** 席の agent（Claude と Codex）に渡す Playwright MCP。3 つそろったときだけ席から使える。 */
 	playwright: { url: string; clientId: string; clientSecret: string } | null;
 	/** 席の agent に渡す chakai（タスク台帳）の MCP。3 つそろったときだけ席から使える。 */
 	chakai: { url: string; clientId: string; clientSecret: string } | null;

@@ -142,7 +142,7 @@ managed settings（`/etc/claude-code/managed-settings.json`、root の持ち物�
 
 Discord のトークン、受け箱の token と service token、`MAC_STATE_TOKEN`・`SEAT_STATUS_TOKEN`、記憶の口・chimera・chakai の service token、スケジューラの token は席に渡さない。
 
-受付は起動のたびに、Claude CLI の設定（`CLAUDE_CONFIG_DIR/.claude.json`）の user スコープの MCP サーバー `chakai`（タスク台帳）を書き直す。席の環境変数には秘密を渡さないので、Access のヘッダーと `X-Actor: yukarin` を値のまま書き、`.claude.json` の読み出しは hook が止める。chakai は `X-Actor` で Yukarin の席からの呼び出しと見分ける。`CHAKAI_*` が欠けていれば消す。使い方は chakai の MCP が instructions で返すので、`WORKING_INSTRUCTIONS` には書かない。件名の要約は同じ設定を読むので、`--strict-mcp-config` で MCP サーバーにつながせない。
+受付は起動のたびに、Claude CLI の設定（`CLAUDE_CONFIG_DIR/.claude.json`）の user スコープの MCP サーバー `chakai`（タスク台帳）を書き直す。席の環境変数には秘密を渡さないので、Access のヘッダーと `X-Actor: yukarin` を値のまま書き、`.claude.json` の読み出しは hook が止める。chakai は `X-Actor` で Yukarin の席からの呼び出しと見分ける。`CHAKAI_*` が欠けていれば消す。使い方は chakai の MCP が instructions で返すので、`WORKING_INSTRUCTIONS` には書かない。同じ設定に MCP サーバー `playwright`（代理操作するブラウザ。Akarin の席の Codex と同じ Access のヘッダー）も書き、見張りで、開いたあとに中身を読み込むページを開けるようにする。`PLAYWRIGHT_*` が欠けていれば消す。件名の要約は同じ設定を読むので、`--strict-mcp-config` で MCP サーバーにつながせない。
 
 ## 席の Codex の権限
 

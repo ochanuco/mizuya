@@ -9,6 +9,7 @@ import {
 	parseTitle,
 	unnumberedTitle,
 	WORKING_INSTRUCTIONS,
+	watchPrompt,
 } from "./prompts.ts";
 
 const handoff = join(import.meta.dirname, "..", "handoff");
@@ -137,5 +138,16 @@ describe("件名の絵文字と番号", () => {
 
 	it("番号を付け直しても頭の絵文字は残す", () => {
 		expect(numberedTitle(1234, "🤔 件名", EMOJIS)).toBe("🤔[1234] 件名");
+	});
+});
+
+describe("watchPrompt", () => {
+	it("中身をあとから読み込むページは Playwright で読み、買い物や送信はしないと伝える", () => {
+		const text = watchPrompt({
+			now: new Date("2026-12-07T14:00:00Z"),
+			materials: "{}",
+		});
+		expect(text).toContain("Playwright の MCP（`playwright`）で開いて読む");
+		expect(text).toContain("購入");
 	});
 });

@@ -292,19 +292,35 @@ if (!started.ok) {
 		await realpath(cfg.seatsRepo),
 	);
 	if (added) logger.info("codex trusted seats repo");
+	const playwright = cfg.playwright && {
+		url: cfg.playwright.url,
+		headers: {
+			"CF-Access-Client-Id": cfg.playwright.clientId,
+			"CF-Access-Client-Secret": cfg.playwright.clientSecret,
+		},
+	};
 	const mcp = await syncCodexMcpServer(
 		join(cfg.codexHome, "config.toml"),
 		"playwright",
-		cfg.playwright && {
-			url: cfg.playwright.url,
-			headers: {
-				"CF-Access-Client-Id": cfg.playwright.clientId,
-				"CF-Access-Client-Secret": cfg.playwright.clientSecret,
-			},
-		},
+		playwright,
 	);
 	if (mcp) {
 		logger.info("codex playwright mcp updated", {
+			enabled: cfg.playwright !== null,
+		});
+	}
+	// 見張りで、あとから中身を読み込むページ（ソフマップの検索など）を Yukarin の席も開けるように
+	const claudePlaywright = await syncClaudeMcpServer(
+		claudeConfigPathOf(process.env),
+		"playwright",
+		playwright,
+	);
+	if (!claudePlaywright.ok) {
+		logger.warn("claude playwright mcp not updated", {
+			reason: claudePlaywright.error.reason,
+		});
+	} else if (claudePlaywright.value) {
+		logger.info("claude playwright mcp updated", {
 			enabled: cfg.playwright !== null,
 		});
 	}
