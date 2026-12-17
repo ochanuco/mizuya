@@ -3,7 +3,7 @@
 # @import は -p で外のパスを読まないので、image の build で 1 つに連結する。引き継ぎの手順は雛形が後ろに続く前提で書いてある。
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-handoff="${HANDOFF_DIR:-$here/../handoff}"
+handoff="$here/../handoff"
 # $(cat) は末尾の改行を落とすので、どの文書も空行 1 つで区切れる
 part() {
 	printf '%s\n\n' "$(cat "$1")"

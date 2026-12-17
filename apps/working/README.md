@@ -116,14 +116,14 @@ docker exec <コンテナ名> codex login status
 
 席の人格は、yunomi の Worker の人格の口（`/v1/partners/:partnerId/working/persona`、yunomi の `docs/working-persona-api.md`）から、席を作るたびに読む。Talking が今使っている版（Langfuse の label で選ばれた版）で、本文（identity、話し方、価値観・境界）と会話例が返る。受付は「非公式ファンメイドの人格」の枠を付けて、席の agent が読む場所に書く。どの版で席を作ったか（`source`、`version`、`personaHash`）は `seat persona` のログに残す。接続には記憶の口と同じ `YUNOMI_URL` と service token を使う。
 
-人格は最初のメッセージには入れず、agent ごとに次の場所へ置く。受付は起動時にも書くので、受付を作り直した後の再開でも席は人格を読める。再開する席は、前に書かれたものを読む。
+人格は最初のメッセージには入れず、agent ごとに次の場所へ置く。受付は起動時にも書くので、受付を作り直した後の再開でも席は人格を読める。再開する Claude の席は、そのとき書かれているファイルを読む。
 
 | 席                | 書く場所                                      | 渡し方                                                                                                                                                |
 | ----------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Yukarin（Claude） | `$CLAUDE_CONFIG_DIR/output-styles/yukarin.md` | output style（`keep-coding-instructions: true`）。起動のたびに `--settings '{"outputStyle":"yukarin"}'` で選ぶ。pstack の subagent には引き継がれない |
 | Akarin（Codex）   | `$CODEX_HOME/mizuya/akarin.md`                | 人格に managed の CLAUDE.md を続けた本文を、起動と再開のたびに `-c developer_instructions=<TOML の文字列>` で渡す                                     |
 
-どの起こし方（最初、モデルを変えた開き直し、寝かせた席の再開、`hs turn`）にも同じ引数を付ける。人格のファイルが無いときは、人格を持たない席を黙って動かさず、起こすのを断る。Codex に developer instructions をファイルで渡す設定は無い（`model_instructions_file` は本体の指示を置き換える）ので、`-c` で渡す。
+どの起こし方（最初、モデルを変えた開き直し、寝かせた席の再開、`hs turn`）にも同じ引数を付ける。人格のファイルが無いときは、人格を持たない席を黙って動かさず、起こすのを断る。Codex には、ファイルを読んで developer instructions にする設定が無いので、`-c` で渡す。Codex は再開した会話に、最初に渡された developer instructions をそのまま保つ（再開のときに渡した本文は反映されない）。
 
 managed の CLAUDE.md（席の仕事のしかた）は、Claude Code は自分で読む。Codex は読まないので、人格のファイルに続けて渡す。
 

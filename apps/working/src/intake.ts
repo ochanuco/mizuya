@@ -166,7 +166,7 @@ const REACTION_OF: Readonly<Record<SeatLabel, string>> = {
 	見張り中: "🔭",
 };
 
-/** 席を受け持つパートナーの bot と、その席に渡す前置き。 */
+/** 席を受け持つパートナーの bot と、その人格を席の agent に渡す口。 */
 export type SeatPartner = {
 	/** 返事・投稿・タグ・リアクション・入力中の表示をこの bot で書く。 */
 	discord: DiscordApi;
