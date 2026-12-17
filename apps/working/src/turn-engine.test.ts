@@ -6,7 +6,8 @@ import { spawnExec } from "./exec.ts";
 import { err, ok } from "./lib/core.ts";
 import { silentLogger } from "./logger.ts";
 import type { SeatMessage } from "./seat-engine.ts";
-import { tempDir } from "./test-support.ts";
+import { seatPersonaArgs } from "./seat-persona.ts";
+import { personaDirsWithFiles, tempDir } from "./test-support.ts";
 import {
 	claudeSeatEnv,
 	createTurnEngine,
@@ -73,6 +74,7 @@ const setup = async () => {
 		`mkdir -p ${repo} && cd ${repo} && git init -q -b main && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init`,
 	]);
 	const fake = fakeSpawn();
+	const dirs = personaDirsWithFiles(join(dir, "persona"));
 	const engine = createTurnEngine({
 		hsBin: "hs",
 		exec: spawnExec,
@@ -90,13 +92,14 @@ const setup = async () => {
 		seatsDir: join(dir, "seats"),
 		specDir: join(dir, "specs"),
 		trust: async (d) => ok(d),
+		personaArgs: seatPersonaArgs(dirs),
 		logger: silentLogger,
 		spawn: fake.spawn,
 		stopTimeoutMs: 100,
 	});
 	engines.push(engine);
 	expect((await engine.start()).ok).toBe(true);
-	return { dir, engine, calls: fake.calls };
+	return { dir, engine, calls: fake.calls, dirs };
 };
 
 const tick = () => new Promise((r) => setTimeout(r, 20));
@@ -155,6 +158,8 @@ describe("createTurnEngine", () => {
 			"--",
 			"--permission-mode",
 			"auto",
+			"--settings",
+			'{"outputStyle":"yukarin"}',
 			"--model",
 			"opus",
 		]);
@@ -201,6 +206,7 @@ describe("createTurnEngine", () => {
 			"s1",
 		]);
 		expect(calls[1]?.args[5]).toBe("--resume");
+		expect(calls[1]?.args).toContain('{"outputStyle":"yukarin"}');
 		expect(calls[1]?.prompt).toBe("## 持ち主の返事\n\n続き");
 	});
 
@@ -226,6 +232,7 @@ describe("createTurnEngine", () => {
 			"3",
 		]);
 		expect(calls[0]?.args).toContain("danger-full-access");
+		expect(calls[0]?.args).toContain('developer_instructions="akarinの人格"');
 		expect(calls[0]?.env.HISHAKU_URL).toBe("https://hishaku.example.com");
 		expect(calls[0]?.env.XDG_CACHE_HOME).toBe("/cache");
 		expect(calls[0]?.env.LANGFUSE_PUBLIC_KEY).toBeUndefined();
@@ -422,6 +429,7 @@ describe("createTurnEngine", () => {
 			"codex",
 			"--continue",
 		]);
+		expect(calls[1]?.args).toContain('developer_instructions="akarinの人格"');
 		const missing = await engine.resumeSeat({
 			path: join(dir, "seats", "none"),
 			title: "t",

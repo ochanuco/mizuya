@@ -1,6 +1,6 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { vi } from "vitest";
 import type { ApprovalRequest, ApprovalStore } from "./approval-store.ts";
 import {
@@ -29,6 +29,7 @@ import {
 	err,
 	externalServiceUnavailable,
 	ok,
+	PARTNER_IDS,
 	type PartnerId,
 	permissionDenied,
 	type Result,
@@ -41,6 +42,7 @@ import type {
 	SeatMessage,
 	SeatPrepare,
 } from "./seat-engine.ts";
+import { type PersonaDirs, personaFilePath } from "./seat-persona.ts";
 
 export const memoryApprovals = (): ApprovalStore & {
 	all: Map<string, ApprovalRequest>;
@@ -60,6 +62,20 @@ export const memoryApprovals = (): ApprovalStore & {
 
 export const tempDir = (prefix = "mizuya-working-") =>
 	mkdtempSync(join(tmpdir(), prefix));
+
+/** 席の人格のファイルを置いた設定の置き場を作る。人格の本文は「<パートナー>の人格」。 */
+export const personaDirsWithFiles = (root: string): PersonaDirs => {
+	const dirs = {
+		claudeConfigDir: join(root, "claude"),
+		codexHome: join(root, "codex"),
+	};
+	for (const partner of PARTNER_IDS) {
+		const file = personaFilePath(partner, dirs);
+		mkdirSync(dirname(file), { recursive: true });
+		writeFileSync(file, `${partner}の人格`);
+	}
+	return dirs;
+};
 
 export const tempLedger = (dir = tempDir()) => createLedger(dir);
 

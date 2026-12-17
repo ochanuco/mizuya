@@ -1,12 +1,8 @@
 import * as v from "valibot";
+import { PARTNER_SEATS, type PartnerId } from "./lib/core.ts";
 import type { Logger } from "./logger.ts";
 
-export type PersonaPartner = "yukarin" | "akarin";
-
-const NAMES: Record<PersonaPartner, string> = {
-	yukarin: "結月ゆかり",
-	akarin: "紲星あかり",
-};
+export type PersonaPartner = PartnerId;
 
 /** yunomi の人格の口の応答（yunomi の docs/working-persona-api.md）。 */
 const personaResponseSchema = v.object({
@@ -71,12 +67,12 @@ export const fetchPersona = async (
 		: { ok: false, error: "unexpected shape" };
 };
 
-/** 席の前置きの人格の部分。枠の文は Working のもので、人格の口の本文は枠を含まない。 */
+/** 席に渡す人格の本文。枠の文は Working のもので、人格の口の本文は枠を含まない。 */
 export const renderSeatPersona = (
 	partner: PersonaPartner,
 	persona: Pick<PersonaResponse, "text" | "examples">,
 ): string => {
-	const name = NAMES[partner];
+	const name = PARTNER_SEATS[partner].name;
 	const examples = persona.examples.map((e) =>
 		e.turns
 			.map((t) => `${t.speaker === "partner" ? name : "相手"}: ${t.text}`)

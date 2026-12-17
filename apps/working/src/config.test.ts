@@ -29,7 +29,7 @@ describe("loadConfig", () => {
 				workDir: "/home/w/work",
 				personaScript: "/home/w/bin/persona.sh",
 				personaDir: "/home/w/persona",
-				handoffDir: "/home/w/handoff",
+				managedInstructionsPath: "/etc/claude-code/CLAUDE.md",
 				claudeBin: "claude",
 				seatsRepo: "/home/w/work/seats",
 				seatsDir: "/home/w/work/orca/workspaces/seats",

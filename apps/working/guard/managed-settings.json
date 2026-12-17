@@ -94,10 +94,17 @@
 				"source": "directory",
 				"path": "/opt/langfuse-observability"
 			}
+		},
+		"cursor-plugins": {
+			"source": {
+				"source": "directory",
+				"path": "/opt/cursor-plugins"
+			}
 		}
 	},
 	"enabledPlugins": {
 		"tokeneconomizer@tokeneconomizer": true,
-		"langfuse-observability@langfuse-observability": true
+		"langfuse-observability@langfuse-observability": true,
+		"pstack@cursor-plugins": true
 	}
 }

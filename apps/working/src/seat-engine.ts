@@ -1,4 +1,4 @@
-import type { Result } from "./lib/core.ts";
+import type { PartnerAgent, Result } from "./lib/core.ts";
 
 export type SeatEngineError =
 	| { type: "EngineFailed"; command: string; reason: string }
@@ -28,7 +28,7 @@ export type SeatMessage = {
 };
 
 /** 席で動かす CLI agent。Yukarin は Claude CLI、Akarin は Codex CLI。 */
-export type SeatAgent = "claude" | "codex";
+export type SeatAgent = PartnerAgent;
 
 /**
  * 席の agent の起こし方。

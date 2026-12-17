@@ -28,6 +28,14 @@
         '# renovate: datasource=(?<datasource>github-tags) depName=(?<depName>langfuse/Claude-Observability-Plugin) currentValue=(?<currentValue>\\S+)\\nARG LANGFUSE_PLUGIN_REF=(?<currentDigest>[0-9a-f]{40})',
       ],
     },
+    {
+      // 席の Claude の pstack。cursor/plugins の main のコミット SHA を追う
+      customType: 'regex',
+      managerFilePatterns: ['/^apps/working/Dockerfile$/'],
+      matchStrings: [
+        '# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>https://github.com/cursor/plugins) currentValue=(?<currentValue>\\S+)\\nARG CURSOR_PLUGINS_REF=(?<currentDigest>[0-9a-f]{40})',
+      ],
+    },
   ],
   packageRules: [
     {
@@ -38,6 +46,15 @@
       groupName: 'yunomi persona',
       groupSlug: 'yunomi-persona',
       schedule: ['at any time'],
+      minimumReleaseAge: null,
+      automerge: false,
+    },
+    {
+      // git-refs は公開日時を持たないので待ち日数を外す。席が読む指示とスキルなので、自動マージはせず人がレビューする
+      matchManagers: ['custom.regex'],
+      matchDepNames: ['https://github.com/cursor/plugins'],
+      groupName: 'cursor plugins',
+      groupSlug: 'cursor-plugins',
       minimumReleaseAge: null,
       automerge: false,
     },

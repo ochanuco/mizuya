@@ -21,6 +21,7 @@ import type {
 	SeatMessage,
 	SeatPrepare,
 } from "./seat-engine.ts";
+import type { SeatPersonaArgs } from "./seat-persona.ts";
 
 /** 走らせている hs turn。テストでは偽物に差し替える。 */
 export type TurnProcess = {
@@ -146,6 +147,8 @@ export type TurnEngineOptions = {
 	specDir: string;
 	/** 席の作業場所を Claude CLI の信頼済みにし、登録した realpath を返す。 */
 	trust: (dir: string) => Promise<Result<string, { reason: string }>>;
+	/** 人格を席の agent に渡す起動引数。どのターンの起動にも付ける。 */
+	personaArgs: SeatPersonaArgs;
 	logger: Logger;
 	spawn?: SpawnTurn;
 	/** 止めるときに SIGTERM から SIGKILL に切り替えるまでの時間。 */
@@ -175,6 +178,8 @@ type Run = {
 	cwd: string;
 	agent: SeatAgent;
 	model: string | null;
+	/** 席の人格の起動引数。席を起こすときに決め、どのターンにも付ける。 */
+	personaArgs: string[];
 	/** 借りている番号の会話。null なら Manager を使わずに走らせる。 */
 	lease: { number: number; generation: number } | null;
 	how: SeatHow;
@@ -204,11 +209,19 @@ const SEAT_CODEX_FLAGS = [
 	"shell_environment_policy.set.YUNOMI_PARTNER=akarin",
 ];
 
-const agentArgs = (agent: SeatAgent, model: string | null) =>
+const agentArgs = (
+	agent: SeatAgent,
+	model: string | null,
+	persona: readonly string[],
+) =>
 	agent === "claude"
-		? [...SEAT_CLAUDE_FLAGS, ...(model ? ["--model", model] : [])]
+		? [...SEAT_CLAUDE_FLAGS, ...persona, ...(model ? ["--model", model] : [])]
 		: // Codex は Claude の opus のような短い名前を解決しない
-			[...SEAT_CODEX_FLAGS, ...(model ? ["-m", `gpt-5.6-${model}`] : [])];
+			[
+				...SEAT_CODEX_FLAGS,
+				...persona,
+				...(model ? ["-m", `gpt-5.6-${model}`] : []),
+			];
 
 const localHowArgs = (how: SeatHow): string[] => {
 	if (how === "start") return [];
@@ -321,7 +334,7 @@ export const createTurnEngine = (
 			"--prompt-file",
 			file,
 			"--",
-			...agentArgs(run.agent, run.model),
+			...agentArgs(run.agent, run.model, run.personaArgs),
 		];
 		// 番号の会話は meta が決めるので、前の会話が正本に無い席（"resume" など）だけ手元の会話で走らせる
 		const byNumber = run.lease !== null && typeof run.how === "object";
@@ -460,6 +473,11 @@ export const createTurnEngine = (
 		agent: SeatAgent,
 		input: { how: SeatHow; model: string | null; prepare?: SeatPrepare },
 	): Promise<Result<SeatHandle, SeatEngineError>> => {
+		// 人格を読めない席は借りる前に断る（借りたあとに失敗すると番号を持ったままになる）
+		const persona = await opts.personaArgs(agent);
+		if (!persona.ok) {
+			return err(failed("persona", persona.error.reason));
+		}
 		let cwd = path;
 		// Codex は worktree の元のリポジトリ（席の元）で信頼を引くので、受付が起動時に 1 度だけ登録する
 		if (agent === "claude") {
@@ -498,6 +516,7 @@ export const createTurnEngine = (
 			cwd,
 			agent,
 			model: input.model,
+			personaArgs: persona.value,
 			lease,
 			how,
 			token: randomBytes(24).toString("hex"),
