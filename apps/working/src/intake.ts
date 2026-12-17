@@ -127,6 +127,12 @@ import {
 	replaceModelTag,
 } from "./seat-model.ts";
 import {
+	PERMISSION_BUTTONS,
+	permissionAnsweredText,
+	permissionPressOf,
+	permissionText,
+} from "./seat-permission.ts";
+import {
 	type ChakaiWork,
 	type MessageRef,
 	newSeat,
@@ -2486,6 +2492,57 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 	};
 
 	/** 途中経過。ターンの終わりを待たずに投稿に書く。 */
+	/** 席の agent がペインで許可を求めて止まったまま。朝会などの席は誰も答えないので却下する。 */
+	const onPermission = async (seat: Seat, msg: SeatMessage) => {
+		if (seat.standup || seat.terminal === null) {
+			if (seat.terminal !== null)
+				await deps.engine.answerPermission?.({
+					terminal: seat.terminal,
+					allow: false,
+				});
+			return;
+		}
+		await postSystem(
+			seat.threadId,
+			permissionText(msg.body),
+			PERMISSION_BUTTONS,
+		);
+	};
+
+	const permissionPressed = async (
+		threadId: string,
+		p: ButtonPressEvent["payload"],
+		allow: boolean,
+	) => {
+		const seat = seats.get(threadId);
+		if (seat?.terminal && deps.engine.answerPermission) {
+			const r = await deps.engine.answerPermission({
+				terminal: seat.terminal,
+				allow,
+			});
+			if (!r.ok) {
+				log.warn("seat permission answer failed", {
+					thread_id: threadId,
+					reason: r.error.reason,
+				});
+			}
+		}
+		const current = await deps.system.getMessage(threadId, p.message_id);
+		const edited = current.ok
+			? await deps.system.editMessage(
+					threadId,
+					p.message_id,
+					permissionAnsweredText(current.value.content, allow),
+				)
+			: current;
+		if (!edited.ok) {
+			log.warn("permission button removal failed", {
+				thread_id: threadId,
+				error: edited.error.type,
+			});
+		}
+	};
+
 	const onStatus = async (seat: Seat, msg: SeatMessage) => {
 		if (seat.standup) return;
 		// 続きを渡すために途中経過にしたターンの返事は、状態の行を持つ
@@ -3429,7 +3486,14 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			const dismissing = isDismissButton(p.custom_id);
 			const closingIssue = isCloseIssueButton(p.custom_id);
 			const lendPress = lendPressOf(p.custom_id);
-			if (answer === null && !dismissing && !closingIssue && lendPress === null)
+			const permission = permissionPressOf(p.custom_id);
+			if (
+				answer === null &&
+				!dismissing &&
+				!closingIssue &&
+				lendPress === null &&
+				permission === null
+			)
 				return;
 			// 持ち主以外が押しても何も起きない
 			if (p.user.is_bot || !deps.ownerUserIds.has(p.user.id)) {
@@ -3446,6 +3510,12 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			}
 			if (lendPress !== null) {
 				await queue.run(threadId, () => lendPressed(threadId, p, lendPress));
+				return;
+			}
+			if (permission !== null) {
+				await queue.run(threadId, () =>
+					permissionPressed(threadId, p, permission),
+				);
 				return;
 			}
 			if (answer === null) {
@@ -3508,6 +3578,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 				else if (msg.type === "worker_done") await onDone(current, msg);
 				else if (msg.type === "escalation") await onEscalation(current, msg);
 				else if (msg.type === "status") await onStatus(current, msg);
+				else if (msg.type === "permission") await onPermission(current, msg);
 			});
 			if (msg.type === "question" || msg.type === "worker_done")
 				deps.seatReplied?.();

@@ -579,6 +579,32 @@ describe("取り消せない操作で止まったとき", () => {
 		expect(events(s)).toEqual(["requested", "dismissed"]);
 	});
 
+	it("席がペインで許可を求めて止まったら許可と却下のボタンを出し、押された答えを席に送る", async () => {
+		const s = await setup();
+		const seat = await openPost(s);
+		await s.intake.onSeatMessage(
+			seatMessage({
+				type: "permission",
+				dispatchId: seat.dispatchId,
+				body: "approve Bash: make deploy",
+			}),
+		);
+		const at = s.sys.sent.findIndex((m) => m.buttons !== undefined);
+		expect(s.sys.sent[at]?.content).toContain("approve Bash: make deploy");
+		expect(s.sys.sent[at]?.buttons).toEqual([
+			"seatperm:allow",
+			"seatperm:deny",
+		]);
+		const id = `sent${at + 1}`;
+		await s.intake.press(press("p1", id, "seatperm:allow", "someone"));
+		expect(s.o.opsOf("answerPermission")).toEqual([]);
+		await s.intake.press(press("p1", id, "seatperm:allow"));
+		expect(s.o.opsOf("answerPermission")).toEqual([
+			{ terminal: seat.terminal, allow: true },
+		]);
+		expect(s.sys.edited.get(id)?.content).toContain("許可しました");
+	});
+
 	it("文章で返事しても依頼のボタンは外れ、後からボタンを押しても許可しない", async () => {
 		const s = await setup();
 		const asked = await askApproval(s);

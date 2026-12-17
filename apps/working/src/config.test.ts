@@ -34,6 +34,9 @@ describe("loadConfig", () => {
 				seatsRepo: "/home/w/work/seats",
 				seatsDir: "/home/w/work/orca/workspaces/seats",
 				seatLimit: 6,
+				seatRunner: "hs",
+				rexBin: "rex",
+				seatLauncher: "/usr/local/bin/seat-launch",
 				seatSleepAfterMs: 7_200_000,
 				seatDoneLingerMs: 3_600_000,
 				titleSettleMs: 3_600_000,
@@ -180,6 +183,18 @@ describe("loadConfig", () => {
 			YUNOMI_URL: "https://worker.example",
 		});
 		expect(partial.ok && partial.value.memory).toBeNull();
+	});
+
+	it("SEAT_RUNNER=rex のときは hishaku の Manager を使わない", () => {
+		const r = loadConfig({
+			...base,
+			SEAT_RUNNER: "rex",
+			HISHAKU_URL: "https://hishaku.example.com",
+			HISHAKU_ACCESS_CLIENT_ID: "hid",
+			HISHAKU_ACCESS_CLIENT_SECRET: "hsecret",
+		});
+		expect(r.ok && r.value.seatRunner).toBe("rex");
+		expect(r.ok && r.value.hishaku).toBeNull();
 	});
 
 	it("hishaku は URL と service token がそろったときだけ使い、holder は既定で docker01", () => {

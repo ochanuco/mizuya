@@ -36,6 +36,9 @@ const envSchema = v.object({
 	SEATS_REPO: v.optional(nonEmpty),
 	SEATS_DIR: v.optional(nonEmpty),
 	SEAT_LIMIT: v.optional(positiveInt),
+	SEAT_RUNNER: v.optional(v.picklist(["hs", "rex"])),
+	REX_BIN: v.optional(nonEmpty),
+	SEAT_LAUNCHER: v.optional(nonEmpty),
 	SEAT_SLEEP_AFTER_MINUTES: v.optional(positiveInt),
 	SEAT_DONE_LINGER_MINUTES: v.optional(positiveInt),
 	TITLE_SETTLE_MINUTES: v.optional(positiveInt),
@@ -127,6 +130,14 @@ export type WorkingConfig = {
 	seatsDir: string;
 	/** 同時に Claude を動かしておく席の上限。 */
 	seatLimit: number;
+	/**
+	 * 席の agent の動かし方。hs は hs turn で 1 ターンずつ非対話で、rex は Rex のペインで対話のまま動かす。
+	 * rex のときは hishaku の Manager を使わない。
+	 */
+	seatRunner: "hs" | "rex";
+	rexBin: string;
+	/** Rex のペインで、環境のファイルを読んでから agent を起こすコマンド。 */
+	seatLauncher: string;
 	/** 決めてほしいままこれだけたった席は Claude を止める。 */
 	seatSleepAfterMs: number;
 	/** 完了か見張り中で手を止めた投稿の席を、これだけ閉じずに残す。続きをすぐ書かれたら同じ Claude に渡す。 */
@@ -291,6 +302,9 @@ export const loadConfig = (
 		// 既にある席の worktree をそのまま使えるよう、Orca が作っていた場所のままにする
 		seatsDir: e.SEATS_DIR ?? `${home}/work/orca/workspaces/seats`,
 		seatLimit: e.SEAT_LIMIT ?? 6,
+		seatRunner: e.SEAT_RUNNER ?? "hs",
+		rexBin: e.REX_BIN ?? "rex",
+		seatLauncher: e.SEAT_LAUNCHER ?? "/usr/local/bin/seat-launch",
 		seatSleepAfterMs: (e.SEAT_SLEEP_AFTER_MINUTES ?? 120) * 60_000,
 		// Anthropic のプロンプトキャッシュが残る長さ（約 1 時間）に合わせる
 		seatDoneLingerMs: (e.SEAT_DONE_LINGER_MINUTES ?? 60) * 60_000,
@@ -336,6 +350,7 @@ export const loadConfig = (
 					}
 				: null,
 		hishaku:
+			e.SEAT_RUNNER !== "rex" &&
 			e.HISHAKU_URL &&
 			e.HISHAKU_ACCESS_CLIENT_ID &&
 			e.HISHAKU_ACCESS_CLIENT_SECRET

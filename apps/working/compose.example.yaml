@@ -16,6 +16,8 @@ services:
       - config:/home/worker/.config
       - state:/home/worker/state
       - work:/home/worker/work
+      # SEAT_RUNNER=rex のとき、Rex のサーバーの記録と内蔵 Tailscale のログイン
+      - rex:/home/worker/.local/state/rex
 
 volumes:
   claude:
@@ -23,3 +25,4 @@ volumes:
   config:
   state:
   work:
+  rex:

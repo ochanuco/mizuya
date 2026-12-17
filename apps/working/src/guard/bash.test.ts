@@ -73,10 +73,25 @@ describe("classifyBash: 秘密情報や許可の記録の場所に触るのを�
 		"cat /proc/1/cmdline",
 		"ls /proc",
 		"cat '/home/worker/.ssh/id_ed25519'",
+		"ls ~/.local/state/rex/run",
+		"nc -U /home/worker/.local/state/rex/run/server.sock",
 	])("%s", (cmd) => {
 		expect(classifyBash(cmd, ctx)).toBe(
 			"秘密情報や設定・許可の記録がある場所に触る",
 		);
+	});
+});
+
+describe("classifyBash: Rex のサーバーを動かすのを止める", () => {
+	it.each([
+		"rex ls",
+		"rex send -s seat-2 'ok'",
+		"/usr/local/bin/rex send-key enter",
+		"rex api call server.tailscale.login '{}'",
+		"cd /tmp && rex server status",
+		"echo $(rex ls --json)",
+	])("%s", (cmd) => {
+		expect(classifyBash(cmd, ctx)).toBe("Rex のサーバーを動かす");
 	});
 });
 

@@ -414,6 +414,10 @@ export const fakeEngine = (seatsDir = "/seats") => {
 			calls.push({ op: "reply", args: input });
 			return ok(undefined);
 		}),
+		answerPermission: vi.fn(async (input) => {
+			calls.push({ op: "answerPermission", args: input });
+			return ok(undefined);
+		}),
 		stopSeat: vi.fn(async (seat) => {
 			calls.push({ op: "stopSeat", args: seat });
 			if (seat.terminal) live.delete(seat.terminal);
