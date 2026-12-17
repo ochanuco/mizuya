@@ -121,9 +121,11 @@ Mac で `hs open <番号>`（`hs resume`）を打つと、席が借りていれ�
   - `handoff/prompt.md`（Mac への引き継ぎの手順）
   - `handoff/issue-template.md`（申し送りの雛形）
 
+どの起こし方（最初、モデルを変えた開き直し、寝かせた席の再開、`hs turn`）にも、人格の同じ引数を付ける。人格のファイルが無いときは、人格を持たない席を黙って動かさず、起こすのを断る。Codex には、ファイルを読んで developer instructions にする設定が無いので、`-c` で渡す。Codex は再開した会話に、最初に渡された developer instructions をそのまま保つ。
+
 完了のあとに hishaku から前の会話のまま続けられたときは、やりとりを付けず、番号と新しい返事だけを渡す。
 
-仕事のしかたには、投稿への返事はターンの最後のメッセージに書くこと、途中で聞きたいことは返事に書いて `状態: 決めてほしい` で終えること、返事の最後の行に状態を書くことを入れてある。managed の CLAUDE.md は、席から任された subagent や、受付が自分で動かす haiku の要約（件名づけ）も読みうる。そのため仕事のしかたの節は、受付から依頼を受けて動く席の会話に向けて書いてあり、それ以外の呼び出しは状態の行などに従わなくてよいと書いてある。
+仕事のしかたの中身と、それが誰に向けたものかは `guard/working.md` に書いてある。
 
 ## 関連リポジトリセット
 
@@ -155,7 +157,7 @@ managed settings（`/etc/claude-code/managed-settings.json`、root の持ち物�
 - PostToolUse hook（Edit・Write）と Stop hook（`/opt/docs-lint`）: 席が書き換えた Markdown を確かめ、指摘を席に返す。Stop では textlint の error と量の上限に加えて、diff を `claude -p --model haiku` に評価させ、指摘があればターンを続けさせる。中身は ochanuco/.github の `actions/docs-lint` で、image が `DOTGITHUB_REF` の版を取り込む。
 - `extraKnownMarketplaces` と `enabledPlugins`: TokenEconomizer（image の `/opt/tokeneconomizer`）と Langfuse の plugin（`langfuse-observability@langfuse-observability`、image の `/opt/langfuse-observability`）を強制的に有効にする。`allowManagedHooksOnly` の下で plugin の hook が動くのは、managed settings が有効にした plugin に限られるからだ。start.sh が起動のたびに `claude plugin install` で入れる。
   - pstack（`pstack@cursor-plugins`、image の `/opt/cursor-plugins`）は、席がエンジニアリングの作業を `/pstack:poteto-mode` の流儀で進めるための plugin で、hook を持たない。取り込みはコミット SHA（`CURSOR_PLUGINS_REF`）で固定し、Renovate が cursor/plugins の main に追従する PR を立てる（自動マージはしない）。`/pstack:poteto-mode` はスキルの呼び出しからは起こせないので、managed の CLAUDE.md が `SKILL.md` を自分で読むよう指示する。Claude の席だけで使い、Codex の席には入れない。
-  - pstack の役割ごとのモデルは `guard/pstack-models.md` で決め、start.sh が起動のたびに `~/.claude/rules/pstack-models.md` へ置く。判断と文章は席の親のモデルに任せ、コードを書く役割と review の panel は Sonnet と Opus に回す。
+  - pstack の役割ごとのモデルは `guard/pstack-models.md` で決め、start.sh が起動のたびに `~/.claude/rules/pstack-models.md` へ置く。
   - TokenEconomizer が学んだことは `~/.tokeneconomizer`（work の volume）に残る。
   - Langfuse の plugin は Stop と SessionEnd の hook で、その回の会話を Langfuse に trace として送る。版はコミット SHA で固定し、Renovate が tag と一緒に上げる。キーが無い Claude では何も送らない。hook のログは `~/.claude/state/langfuse_hook.log` に残る。
 - `disableClaudeAiConnectors`: ログインした claude.ai のアカウントのコネクタ（Gmail、Google Drive など）を席に読み込ませない。席は持ち主の名前で動き、Web のページや依頼の文面も読むので、使わない道具は持たせない。席に要る道具は MCP サーバーとして明示して足す。MCP の道具は既定の tool search で遅延読み込みし、最初の入力には名前だけが載る。
