@@ -111,16 +111,14 @@ Mac で `hs open <番号>`（`hs resume`）を打つと、席が借りていれ�
 
 ## 席の agent に渡すもの
 
-新しい席の spec は、次のものを連結した前置きに、hishaku の番号（あれば）と投稿で頼まれたこと（完了のあとなら投稿のこれまでのやりとり）を続けたものになる。
+席の最初のメッセージは、hishaku の番号（あれば）と投稿で頼まれたこと（完了のあとなら投稿のこれまでのやりとり）だけになる。人格と仕事のしかたは、席の agent の設定として渡す。
 
-- 人格（[人格](../README.md#人格)）
-- 仕事のしかた（`src/prompts.ts` の `WORKING_INSTRUCTIONS`）
-- Mac への引き継ぎの手順（`handoff/prompt.md`）
-- 申し送りの雛形（`handoff/issue-template.md`）
+- 人格（[人格](../README.md#人格)）: Claude は output style、Codex は `developer_instructions`
+- 仕事のしかた: managed の CLAUDE.md（`/etc/claude-code/CLAUDE.md`）。`guard/CLAUDE.md`、`guard/writing.md`、`guard/working.md`、Mac への引き継ぎの手順（`handoff/prompt.md`）、申し送りの雛形（`handoff/issue-template.md`）を image の build で連結して作る。Claude Code は自分で読み、Codex には人格に続けて渡す
 
-完了のあとに hishaku から前の会話のまま続けられたときは、前置きとやりとりを付けず、番号と新しい返事だけを渡す。
+完了のあとに hishaku から前の会話のまま続けられたときは、やりとりを付けず、番号と新しい返事だけを渡す。
 
-仕事のしかたには、投稿への返事はターンの最後のメッセージに書くこと、途中で聞きたいことは返事に書いて `状態: 決めてほしい` で終えること、返事の最後の行に状態を書くことを入れてある。
+仕事のしかたには、投稿への返事はターンの最後のメッセージに書くこと、途中で聞きたいことは返事に書いて `状態: 決めてほしい` で終えること、返事の最後の行に状態を書くことを入れてある。managed の CLAUDE.md は、席から任された subagent や、受付が自分で動かす haiku の要約も読むので、仕事のしかたの節は「受付から依頼を受けて動く席の会話」に向けて書いてある。
 
 ## 関連リポジトリセット
 

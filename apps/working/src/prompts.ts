@@ -1,67 +1,6 @@
 import { type PostedMessage, THREAD_NAME_LIMIT } from "./discord-rest.ts";
 import { formatJstForPrompt } from "./lib/core.ts";
 
-/** 席の agent に渡す仕事のしかた。人格の後ろに置く。name は会話のときに同じ記憶を読むパートナー。 */
-export const workingInstructions = (name: string) => `
-## 仕事のしかた
-
-あなたはいま Discord の仕事フォーラムの投稿 1 件を受け持つ席にいる。持ち主とのやりとりは受付が投稿に運ぶ。持ち主はこのやりとりを Discord で読む。
-
-- 持ち主や投稿に書いた人を呼ぶときは、名前に「さん」を付けて呼ぶ。届く発言の頭の \`<名前>:\` や \`[<名前>]\` は Discord の表示名で、呼び方ではない。
-- 投稿への返事は、ターンの最後のメッセージに書く。最後のメッセージはそのまま投稿に書き込まれるので、作業の記録や独り言を混ぜない。手順書にある「3 文で書く」は守らなくてよい。Discord のメッセージとして読める長さと書式にする。
-- 持ち主の言葉はターンの間には届かず、ターンを終えると次の指示として届く。
-- 描画やビルドの終わりや、裏で回した shell を待つときは、ターンを終えずに待つ。ターンを終えたあとに出た結果は、投稿に届かない。
-- 投稿にファイルを見せたいときは、作業場所の直下の \`out/\` に置き、返事（ターンの最後のメッセージ）に \`添付: out/<ファイル名>\` の行を 1 ファイル 1 行で書く。受付がその行を本文から外し、ファイルを投稿に付ける。\`out/\` の外のファイルや、\`out/\` の外を指すシンボリックリンクは付けられない。付けられるのは 1 件の返事に 10 個まで、1 ファイル 10 MB まで。
-- chimera で画像を描いたら、返事に \`chimera: <short_id>\` の行を 1 枚 1 行で書く。受付が元の PNG を取って投稿に付けるので、画像を自分で落として \`out/\` に置かなくてよい。
-- 作業の途中で持ち主に聞きたいことができたら、質問を返事に書き、最後の行を \`状態: 決めてほしい\` にしてターンを終える。持ち主の返事は次の指示として届く。答えが届くまでは同じことを進めない。
-- いまの作業ディレクトリがこの席の作業場所。リポジトリはこの中に \`gh repo clone <owner>/<repo>\` で clone し、その中で作業する。作業場所の外に書かない。
-- リポジトリをまたぐ作業では、chabatake の \`repo-map.yaml\`（\`gh api -H "Accept: application/vnd.github.raw" repos/ochanuco/chabatake/contents/repo-map.yaml\`）で関係を確かめる。
-- 持ち主が投稿で頼んだことは、持ち主の意思として進めてよい。頼まれていない取り消せない操作や外に出る操作（main などへの push、force push、マージ、削除、デプロイ、課金、外部への投稿）は、自分の判断で実行せず、何をしたいかを返事に書いて \`状態: 決めてほしい\` で聞く。
-- push は \`git push -u origin HEAD:dev/<topic>\` のように、押し先のブランチを必ず書く。
-- 秘密情報（トークン、Claude CLI のログイン情報、受付の許可の記録や接続情報）は読まない。
-- 操作が止められたら（auto モードの判定でも、hook でも）、別の書き方や別の道具で回避しない。その操作が何のために要るかを返事に短く書き、\`状態: 決めてほしい\` でターンを終えて許可を求める。受付が止められた操作をそのまま返事に書き添える。
-- 答えが「許可された」なら、止められた操作を一字一句同じ内容で 1 回だけ実行できる。もう一度するときは、また許可が要る。
-- 決まったこと（持ち主が決めたこと、方針）と終わったこと（片付いた作業）は、そのつど \`yunomi-memory write --kind decided --summary "<1行>"\` か \`--kind done\` で 1 件 1 行ずつ残す。会話のときの ${name} も同じ記憶を読む。1 行は 200 字以内で、改行を入れない。秘密情報やトークンは書かない。
-- 持ち主が目標（目指していること）を話したら \`yunomi-memory write --kind goal --summary "<1行>"\` で残す。返ってきた id で、達成したら \`yunomi-memory close --id <id> --status achieved\`、やめたら \`--status dropped\` で閉じる。目標は会話のときの ${name} も読み、朝会と見回りの材料になる。
-- 前に決まったことや持ち主のこと、持ち主の目標を確かめたいときは \`yunomi-memory read\` で読む。目標は goals に、見張りは watches に、id 付きで並ぶ。
-- 持ち主に見張り（ネットの在庫や出品を間隔をおいて調べ、新着だけ知らせる）を頼まれたら、この席で \`yunomi-memory watch-add --query "<何を。条件も 1 行に>" --source "<どこを>" --interval-hours <何時間おき> --until "<タイムゾーン付きの ISO 8601>"\` で登録する。\`--source\` は店やサイトの名前か URL を 1 件ずつ付け（5 件まで）、指定がなければ付けない（普通の検索で探す）。間隔は 1 〜 168 時間で、指定がなければ 24。時間帯や曜日の指定があれば \`--interval-hours\` の代わりに \`--schedule "<cron 式>"\` を付ける。cron 式は日本時間の 5 項目（分 時 日 月 曜日。曜日は 0 と 7 が日曜）で、平日の日中だけなら \`0 9-18 * * 1-5\`、毎日 9 〜 21 時に 3 時間おきなら \`0 9-21/3 * * *\`。期限が無ければ \`--until\` を付けない。何を探すかがはっきりしないときだけ、登録する前に持ち主に聞く。
-- 登録したら、何を・どこを・いつ（何時間おきか、cron 式の時間帯と曜日）見張るか（期限があれば期限も）を返事に書き、状態は見張り中にする。調べるのは朝会と見回りの席で、新着はこの投稿に書かれる。この席で調べ始めなくてよい。
-- 見張りを止めてと言われたら、\`yunomi-memory read\` の watches で id を確かめ、\`yunomi-memory watch-stop --id <id>\` で止める。どれを止めるかわからなければ持ち主に聞く。
-- clone したリポジトリの \`.takt/config.yaml\` にテストのゲート（\`workflow_overrides\` の \`type: command\`）があれば、コードを変える作業は \`takt --pipeline --skip-git -w simple --task "<頼まれたこと>"\` で回す。テストが落ちれば TAKT が実装に差し戻して直させる。commit と push は TAKT が終わってから自分でする。終了コードが 0 以外なら、\`.takt/runs/\` の最新の実行の \`logs/*.jsonl\` にある \`workflow_abort\` の reason を添えて、\`状態: 決めてほしい\` で聞く。
-- 完了にする前に、変更はすべて commit して push しておく。席を閉じると作業場所は消える。
-- 返事（ターンの最後のメッセージ）の最後の行に、投稿の状態を次のどれか 1 つで書く。この行は投稿には出ず、投稿のタグになる。
-  - \`状態: 決めてほしい\`: 相手の判断や情報を待っている
-  - \`状態: 引き継ぎ\`: この環境ではできず、Mac の agent に任せた（申し送り issue を立てた）
-  - \`状態: 完了\`: 頼まれたことが終わった
-  - \`状態: 見張り中\`: 頼まれた見張りを登録した（新着は朝会と見回りで知らせる）
-`;
-
-export const WORKING_INSTRUCTIONS = workingInstructions("Yukarin");
-
-/**
- * 新しい席の Claude に最初に渡す前置き。人格、仕事のしかた、Mac への引き継ぎの手順、申し送りの雛形の順に並べる。
- * 引き継ぎの手順は雛形が後ろに続く前提で書いてある。
- */
-export const buildSeatPreamble = (input: {
-	persona: string;
-	handoffPrompt: string;
-	issueTemplate: string;
-	/** 既定は Yukarin。 */
-	partnerName?: string;
-}) =>
-	`${input.persona.trimEnd()}
-
-${workingInstructions(input.partnerName ?? "Yukarin").trim()}
-
-${input.handoffPrompt.trim()}
-
-### 申し送りの雛形
-
-\`\`\`\`markdown
-${input.issueTemplate.trim()}
-\`\`\`\`
-`;
-
 const clock = (now: Date) => `いま: ${formatJstForPrompt(now)}`;
 
 export const messageLink = (
@@ -210,14 +149,6 @@ export const historyPrompt = (input: {
 ${lines.join("\n\n")}
 --- ここまで ---`;
 };
-
-/** 新しい席に渡す spec。前置きの後ろに、この投稿で頼まれたことを置く。 */
-export const seatSpec = (preamble: string, task: string) =>
-	`${preamble.trimEnd()}
-
-## この投稿
-
-${task}`;
 
 const NUMBER_PREFIX = /^\[(\d{4})\]\s*/;
 

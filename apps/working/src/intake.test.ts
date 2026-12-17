@@ -52,8 +52,6 @@ import {
 } from "./test-support.ts";
 
 const T0 = new Date("2026-11-05T08:00:00Z");
-const PREAMBLE = "【人格】\n## 仕事のしかた\n【引き継ぎの指示】";
-const AKARIN_PREAMBLE = "【あかりの人格】\n## 仕事のしかた";
 const AKARIN_ROLE = "role-akarin";
 const YUKARIN_ROLE = "role-yukarin";
 const AKARIN_BOT = "akarin-bot";
@@ -113,6 +111,8 @@ const setup = async (
 	const rememberedBy: PartnerId[] = [];
 	const activity: ActivityEntry[] = [];
 	const told: { partner: PartnerId; event: SeatEvent }[] = [];
+	/** 新しい席を作る前に、人格を書いた席のパートナー。 */
+	const published: PartnerId[] = [];
 	const writes = {
 		yukarin: [] as string[],
 		akarin: [] as string[],
@@ -135,7 +135,9 @@ const setup = async (
 			? {
 					discord: asBot(d.api, writes.akarin),
 					botUserId: AKARIN_BOT,
-					preamble: async () => AKARIN_PREAMBLE,
+					publishPersona: async () => {
+						published.push("akarin");
+					},
 				}
 			: null,
 		engine: o.engine,
@@ -166,7 +168,9 @@ const setup = async (
 		standupDone: async (text, blocked, kind, partner) => {
 			standup.push({ text, blocked: blocked.length, kind, partner });
 		},
-		preamble: async () => PREAMBLE,
+		publishPersona: async () => {
+			published.push("yukarin");
+		},
 		botUserId: BOT,
 		system: asBot(sys.api, writes.system),
 		systemUserId: SYSTEM_BOT,
@@ -204,6 +208,7 @@ const setup = async (
 		rememberedBy,
 		activity,
 		told,
+		published,
 		writes,
 		standup,
 		intake: createIntake(deps),
@@ -290,9 +295,10 @@ describe("新しい投稿", () => {
 			spec: string;
 		}[];
 		expect(start?.name).toBe("seat-thread1");
-		// spec は人格・仕事のしかた・引き継ぎの指示の前置きに、依頼を続ける
-		expect(start?.spec.startsWith(PREAMBLE)).toBe(true);
+		// 人格は席の agent の設定に書き、最初の言葉は依頼の本文から始まる
+		expect(s.published).toEqual(["yukarin"]);
 		expect(start?.spec).toContain("請求書を整理して");
+		expect(start?.spec).not.toContain("仕事のしかた");
 		expect(s.seats.get("thread1")?.status).toBe("working");
 		expect(s.d.tagsOf("thread1")).toEqual(["tag-working"]);
 	});
@@ -838,7 +844,7 @@ describe("席の完了報告", () => {
 		const starts = s.o.opsOf("startSeat") as { name: string; spec: string }[];
 		expect(starts).toHaveLength(2);
 		expect(starts[1]?.name).toBe("seat-p1");
-		expect(starts[1]?.spec.startsWith(PREAMBLE)).toBe(true);
+		expect(s.published).toEqual(["yukarin", "yukarin"]);
 		expect(starts[1]?.spec).toContain("[あなた] 直しました");
 		expect(starts[1]?.spec).toContain("[ちゃぬ] もう一か所あった");
 		expect(s.d.tagsOf("p1")).toEqual(["tag-working"]);
@@ -1203,8 +1209,7 @@ describe("朝会の席", () => {
 		const id = await s.intake.startStandup("見張りの spec", "watch", "akarin");
 		const [start] = s.o.opsOf("startSeat") as { spec: string; agent: string }[];
 		expect(start?.agent).toBe("codex");
-		expect(start?.spec.startsWith(AKARIN_PREAMBLE)).toBe(true);
-		expect(start?.spec).not.toContain(PREAMBLE);
+		expect(s.published).toEqual(["akarin"]);
 		await s.intake.onSeatMessage(
 			seatMessage({
 				type: "worker_done",
@@ -1633,7 +1638,7 @@ describe("Akarin の席", () => {
 		);
 		const [start] = s.o.opsOf("startSeat") as { spec: string; agent: string }[];
 		expect(start?.agent).toBe("codex");
-		expect(start?.spec.startsWith(AKARIN_PREAMBLE)).toBe(true);
+		expect(s.published).toEqual(["akarin"]);
 		expect(s.seats.partnerOf("thread1")).toBe("akarin");
 		expect(s.writes.akarin).toEqual(
 			expect.arrayContaining([
@@ -1780,7 +1785,7 @@ describe("Akarin の席", () => {
 		await s.intake.handle(say("p1", "もう一か所お願い"));
 		const starts = s.o.opsOf("startSeat") as { spec: string; agent: string }[];
 		expect(starts.map((x) => x.agent)).toEqual(["codex", "codex"]);
-		expect(starts[1]?.spec.startsWith(AKARIN_PREAMBLE)).toBe(true);
+		expect(s.published).toEqual(["akarin", "akarin"]);
 		expect(s.writes.yukarin).toEqual([]);
 		expect(s.writes.akarin).toContain("send p1");
 	});
@@ -1812,6 +1817,8 @@ describe("Akarin の席", () => {
 		await s.intake.handle(say("p1", "A で"));
 		const [resume] = s.o.opsOf("resumeSeat") as { agent: string }[];
 		expect(resume?.agent).toBe("codex");
+		// 再開する席は新しく人格を書かず、前に書いたものを読む
+		expect(s.published).toEqual(["akarin"]);
 	});
 
 	it("担当を volume の対応表に残し、受付を作り直しても同じ担当が受ける", async () => {
@@ -2440,7 +2447,6 @@ describe("hishaku の番号", () => {
 		const starts = s.o.opsOf("startSeat") as { how: unknown; spec: string }[];
 		expect(starts[1]?.how).toEqual({ sessionId: ID, resume: true });
 		expect(starts[1]?.spec).toContain("もう一か所あった");
-		expect(starts[1]?.spec).not.toContain(PREAMBLE);
 		expect(starts[1]?.spec).not.toContain("--- ここまで ---");
 	});
 
@@ -2457,7 +2463,6 @@ describe("hishaku の番号", () => {
 		await s.intake.handle(say("p1", "もう一か所あった"));
 		const starts = s.o.opsOf("startSeat") as { how: unknown; spec: string }[];
 		expect(starts[1]?.how).toBe("start");
-		expect(starts[1]?.spec.startsWith(PREAMBLE)).toBe(true);
 		expect(starts[1]?.spec).toContain("--- ここまで ---");
 	});
 

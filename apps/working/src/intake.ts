@@ -63,7 +63,7 @@ import {
 	takebackNote,
 	takenBackText,
 } from "./lend.ts";
-import { PARTNER_IDS, type PartnerId } from "./lib/core.ts";
+import { PARTNER_IDS, PARTNER_SEATS, type PartnerId } from "./lib/core.ts";
 import { err, ok, type Result } from "./lib/result.ts";
 import type { Logger } from "./logger.ts";
 import {
@@ -102,7 +102,6 @@ import {
 	replyPrompt,
 	requestPrompt,
 	restartNote,
-	seatSpec,
 	unnumberedTitle,
 	wakeNote,
 	workPostBody,
@@ -172,8 +171,8 @@ export type SeatPartner = {
 	/** 返事・投稿・タグ・リアクション・入力中の表示をこの bot で書く。 */
 	discord: DiscordApi;
 	botUserId: string;
-	/** 新しい席に最初に渡す前置き（人格、仕事のしかた、引き継ぎの指示）。人格の版を席ごとに読むので、席を作るたびに呼ぶ。 */
-	preamble: () => Promise<string>;
+	/** 人格を席の agent が読む場所に書く。人格の版を席ごとに読むので、新しい席を作るたびに呼ぶ。 */
+	publishPersona: () => Promise<void>;
 };
 
 export type IntakeDeps = {
@@ -219,8 +218,8 @@ export type IntakeDeps = {
 		kind: RunKind,
 		partner: PartnerId,
 	) => Promise<void>;
-	/** 新しい席に最初に渡す前置き（人格、仕事のしかた、引き継ぎの指示）。席を作るたびに呼ぶ。 */
-	preamble: () => Promise<string>;
+	/** Yukarin の人格を席の agent が読む場所に書く。新しい席を作るたびに呼ぶ。 */
+	publishPersona: () => Promise<void>;
 	/** Yukarin の bot のユーザー。 */
 	botUserId: string;
 	/** Akarin の席。あれば Akarin 宛ての依頼に Codex CLI の席を作る。無ければすべて Yukarin が受ける。 */
@@ -404,7 +403,7 @@ export type SeatSummary = {
 
 /** 席で動かす CLI。Akarin は Codex CLI で作業する。 */
 export const agentOf = (partner: PartnerId): SeatAgent =>
-	partner === "akarin" ? "codex" : "claude";
+	PARTNER_SEATS[partner].agent;
 
 export const createIntake = (deps: IntakeDeps): Intake => {
 	const log = deps.logger;
@@ -420,7 +419,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 	const yukarin: SeatPartner = {
 		discord: deps.discord,
 		botUserId: deps.botUserId,
-		preamble: deps.preamble,
+		publishPersona: deps.publishPersona,
 	};
 	/** 投稿の担当。Akarin の bot が無ければ、Akarin の投稿も Yukarin が受ける。 */
 	const partnerOf = (threadId: string): PartnerId =>
@@ -1309,6 +1308,8 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 						}
 						return ok({ how, lease: held });
 					};
+		// 席を作るたびに、そのときの人格を席が読む場所に書く。再開する席は前に書いたものを読む
+		if (!seat.path) await speaker(partner).publishPersona();
 		const r = seat.path
 			? await deps.engine.resumeSeat({
 					path: seat.path,
@@ -1321,7 +1322,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			: await deps.engine.startSeat({
 					name: seatNameOf(threadId),
 					title,
-					spec: seatSpec(await speaker(partner).preamble(), noted),
+					spec: noted,
 					agent,
 					model,
 					prepare,

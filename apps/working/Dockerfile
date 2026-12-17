@@ -218,11 +218,9 @@ ENV MISE_DATA_DIR=/home/worker/work/.mise \
 	UV_PYTHON_INSTALL_DIR=/home/worker/work/.uv/python \
 	npm_config_store_dir=/home/worker/work/.pnpm-store
 
-# 人格の元ファイルをそのまま連結して席の Claude に渡す。
+# 人格の口が使えないときの人格。persona.sh が元ファイルを連結して、席の人格のファイルに書く。
 COPY --from=persona --chown=worker:worker /persona/ /home/worker/persona/
 COPY --chown=worker:worker apps/working/persona.sh /home/worker/bin/persona.sh
-# Mac への引き継ぎの手順と申し送りの雛形。受付が席の Claude に渡す前置きに足す。
-COPY apps/working/handoff/prompt.md apps/working/handoff/issue-template.md /home/worker/handoff/
 # TAKT のグローバル設定。~/.takt は volume に入れていないので、イメージに焼き込む。
 COPY --from=takt --chown=worker:worker /home/worker/.takt/ /home/worker/.takt/
 COPY --chown=worker:worker apps/working/takt/ /home/worker/.takt/

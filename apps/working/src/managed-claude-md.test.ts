@@ -37,7 +37,7 @@ describe("managed の CLAUDE.md", () => {
 		expect(assembled).not.toMatch(/^@\S+/m);
 	});
 
-	it("差し込み前のプレースホルダ（${name}）を残さない", () => {
+	it("差し込み前のプレースホルダを残さない", () => {
 		expect(assembled).not.toContain("${");
 	});
 
