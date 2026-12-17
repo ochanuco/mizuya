@@ -28,6 +28,12 @@ RUN for p in yukarin akarin; do \
 		&& cp -R "/partners/$p/identity" "/partners/$p/profile.yaml" "/partners/$p/examples.yaml" "/persona/$p/"; \
 	done
 
+# 席の Claude と Codex が読む managed の CLAUDE.md。@import は -p で外のパスを読まないので、元の文書を build で 1 つに連結する。
+FROM node:26.14.0-slim AS claude-md
+COPY apps/working/guard/CLAUDE.md apps/working/guard/writing.md apps/working/guard/working.md apps/working/guard/build-claude-md.sh /src/guard/
+COPY apps/working/handoff/prompt.md apps/working/handoff/issue-template.md /src/handoff/
+RUN bash /src/guard/build-claude-md.sh > /CLAUDE.md
+
 # 席の Claude と Codex が docs を書いたときに検査する hook。正本は ochanuco/.github の actions/docs-lint にあり、版をコミット SHA で固定して取り込む。
 # DOTGITHUB_REF は Renovate が .github の main に追従して上げる。
 FROM node:26.14.0-slim AS docs-lint
@@ -170,8 +176,8 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
 # 取り消せない操作を止める PreToolUse hook。managed settings も hook も root の持ち物にし、
 # Claude CLI（worker で動く）が書き換えて止めるのをやめさせられないようにする。
 COPY apps/working/guard/managed-settings.json /etc/claude-code/managed-settings.json
-# rtk が縮めた出力の読み方を席の Claude に伝える managed の CLAUDE.md。
-COPY apps/working/guard/CLAUDE.md /etc/claude-code/CLAUDE.md
+# 席の仕事のしかた（rtk が縮めた出力の読み方、書き方、Working の返事の決まり、Mac への引き継ぎの手順）を伝える managed の CLAUDE.md。
+COPY --from=claude-md /CLAUDE.md /etc/claude-code/CLAUDE.md
 COPY apps/working/guard/codex-requirements.toml /etc/codex/requirements.toml
 COPY apps/working/src/guard/hook.ts apps/working/src/guard/decide.ts \
 	apps/working/src/guard/env.ts apps/working/src/guard/ledger.ts \
