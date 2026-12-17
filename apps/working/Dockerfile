@@ -173,12 +173,21 @@ ADD https://github.com/langfuse/Claude-Observability-Plugin.git#${LANGFUSE_PLUGI
 # plugin の hook は uv の script として動く。席の外（受付が動かす要約の claude）には mise の shims が無いので、image に置く。
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
 
+# 席の Claude が engineering の作業を進める pstack（pstack@cursor-plugins）。Cursor の plugin の marketplace ごと置き、
+# managed settings が directory の marketplace として指し、enabledPlugins で有効にする。main は動くので、取り込みはコミット SHA で固定し、
+# CURSOR_PLUGINS_REF は Renovate が cursor/plugins の main に追従して上げる。
+# renovate: datasource=git-refs depName=https://github.com/cursor/plugins currentValue=main
+ARG CURSOR_PLUGINS_REF=21fd23b108e61ccfbc99f48a07a3168dbec8e052
+ADD https://github.com/cursor/plugins.git#${CURSOR_PLUGINS_REF} /opt/cursor-plugins
+
 # 取り消せない操作を止める PreToolUse hook。managed settings も hook も root の持ち物にし、
 # Claude CLI（worker で動く）が書き換えて止めるのをやめさせられないようにする。
 COPY apps/working/guard/managed-settings.json /etc/claude-code/managed-settings.json
 # 席の仕事のしかた（rtk が縮めた出力の読み方、書き方、Working の返事の決まり、Mac への引き継ぎの手順）を伝える managed の CLAUDE.md。
 COPY --from=claude-md /CLAUDE.md /etc/claude-code/CLAUDE.md
 COPY apps/working/guard/codex-requirements.toml /etc/codex/requirements.toml
+# pstack の役割ごとのモデル。start.sh が起動のたびに ~/.claude/rules/ へ置く（~/.claude は volume なので image の版に揃える）。
+COPY apps/working/guard/pstack-models.md /opt/mizuya-pstack/models.md
 COPY apps/working/src/guard/hook.ts apps/working/src/guard/decide.ts \
 	apps/working/src/guard/env.ts apps/working/src/guard/ledger.ts \
 	apps/working/src/guard/bash.ts apps/working/src/guard/shell.ts \
