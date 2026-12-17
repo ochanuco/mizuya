@@ -39,6 +39,10 @@
 2. 持ち主がその URL でログインする。ログインは Rex の記録の volume（`~/.local/state/rex`）に残り、コンテナを作り直しても続く。
 3. Rex のアプリで、その名前のホストを足す。
 
+Rex は tailnet で HTTPS の証明書を使うので、tailnet の HTTPS Certificates をオンにしておく。オフのままだと、Rex は内蔵の Tailscale を止める。オンにしたあとは `rex api call server.tailscale.enable '{}'` で入れ直す。
+
+Rex のアプリで席のタブやウィンドウを閉じると、Rex のセッションごと終わり、席の agent も止まる。閉じたセッションは 1 分ほど undo close で戻せる。見終わったら閉じずに、別のセッションに切り替える。受付はペインが消えたことを warn で残し、ターンが止まった席として扱う（タグは `決めてほしい`）。
+
 ### 完了した席を残す
 
 `完了` か `見張り中` で手を止めた投稿の席は、すぐには閉じず `SEAT_DONE_LINGER_MINUTES`（既定は 60 分）残す。
