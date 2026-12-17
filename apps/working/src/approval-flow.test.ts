@@ -132,7 +132,6 @@ describe("席の Claude の操作と hook", { timeout: 20_000 }, () => {
 		await s.open("p1");
 		const cases = [
 			["Bash", { command: "git push -u origin HEAD:dev/x" }],
-			["Bash", { command: 'hs ask --body "どうしますか"' }],
 			["ToolSearch", { query: "chimera", max_results: 5 }],
 			["mcp__claude_ai_chimera__create_request", { recipe: "x" }],
 			["mcp__claude_ai_chimera__list_catalog", {}],
@@ -168,9 +167,9 @@ describe("席の Claude の操作と hook", { timeout: 20_000 }, () => {
 		expect(await s.denied("p1", "Bash", input)).toBe(0);
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat?.dispatchId ?? null,
-				body: "main に push してよいですか",
+				body: "main に push してよいですか\n状態: 決めてほしい",
 			}),
 		);
 		const asked = s.d.sentTo("p1").at(-2) ?? "";
@@ -195,9 +194,9 @@ describe("席の Claude の操作と hook", { timeout: 20_000 }, () => {
 		await s.denied("p1", "mcp__claude_ai_Gmail__send_message", input);
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat?.dispatchId ?? null,
-				body: "メールを送ってよいですか",
+				body: "メールを送ってよいですか\n状態: 決めてほしい",
 			}),
 		);
 		expect(s.d.sentTo("p1").at(-2)).toContain(
@@ -223,9 +222,9 @@ describe("席の Claude の操作と hook", { timeout: 20_000 }, () => {
 		expect(await s.bash("p1", "gh auth status --show-token")).toBe("deny");
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat?.dispatchId ?? null,
-				body: "トークンの状態を見てよいですか",
+				body: "トークンの状態を見てよいですか\n状態: 決めてほしい",
 			}),
 		);
 		await s.intake.handle(say("p1", "許可"));

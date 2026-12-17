@@ -23,27 +23,25 @@ fi
 if ! { codex plugin marketplace add /opt/tokeneconomizer && codex plugin add tokeneconomizer@tokeneconomizer; } >/dev/null 2>&1; then
 	echo "start.sh: Codex CLI に TokenEconomizer を入れられなかった" >&2
 fi
-if [ "${SEAT_RUNNER:-hs}" = rex ]; then
-	# 席のペインはサーバーの環境を引き継ぐので、受付の秘密（Discord や service token）を持たない最小の環境で起こす。
-	# 席に要る環境は、受付がペインごとにファイルで渡す（seat-launch.sh）。
-	# --restore=false: コンテナを作り直したら席は寝かせる（受付の reconcile）。保存されたペインが勝手に agent を起こさないように。
-	# サーバーが落ちたら起こし直す。そのとき開いていたペインは無くなり、受付が席を寝かせる。
-	rex_args=(server run --restore=false)
-	if [ -n "${REX_TAILSCALE_HOSTNAME:-}" ]; then
-		rex_args+=(--tailscale --tailscale-hostname "$REX_TAILSCALE_HOSTNAME")
-	fi
-	(
-		while true; do
-			env -i HOME="$HOME" USER="${USER:-worker}" LANG="${LANG:-C.UTF-8}" TZ="${TZ:-}" \
-				PATH="/home/worker/.local/bin:/usr/local/bin:/usr/bin:/bin" \
-				rex "${rex_args[@]}" || true
-			echo "start.sh: Rex のサーバーが止まったので起こし直す" >&2
-			sleep 2
-		done
-	) &
-	for _ in $(seq 1 30); do
-		rex --autostart=false server status >/dev/null 2>&1 && break
-		sleep 1
-	done
+# 席のペインはサーバーの環境を引き継ぐので、受付の秘密（Discord や service token）を持たない最小の環境で起こす。
+# 席に要る環境は、受付がペインごとにファイルで渡す（seat-launch.sh）。
+# --restore=false: コンテナを作り直したら席は寝かせる（受付の reconcile）。保存されたペインが勝手に agent を起こさないように。
+# サーバーが落ちたら起こし直す。そのとき開いていたペインは無くなり、受付が席を寝かせる。
+rex_args=(server run --restore=false)
+if [ -n "${REX_TAILSCALE_HOSTNAME:-}" ]; then
+	rex_args+=(--tailscale --tailscale-hostname "$REX_TAILSCALE_HOSTNAME")
 fi
+(
+	while true; do
+		env -i HOME="$HOME" USER="${USER:-worker}" LANG="${LANG:-C.UTF-8}" TZ="${TZ:-}" \
+			PATH="/home/worker/.local/bin:/usr/local/bin:/usr/bin:/bin" \
+			rex "${rex_args[@]}" || true
+		echo "start.sh: Rex のサーバーが止まったので起こし直す" >&2
+		sleep 2
+	done
+) &
+for _ in $(seq 1 30); do
+	rex --autostart=false server status >/dev/null 2>&1 && break
+	sleep 1
+done
 exec node_modules/.bin/tsx src/main.ts

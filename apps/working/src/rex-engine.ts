@@ -563,8 +563,6 @@ export const createRexEngine = (
 			}
 			return ok({ dispatchId: run.dispatchId, terminal: run.terminal });
 		},
-		reply: async ({ messageId }) =>
-			err(failed("reply", `no question ${messageId}`)),
 		answerPermission: async ({ terminal, allow }) => {
 			const run = runs.get(terminal);
 			if (!run) return err(failed("answerPermission", `no seat: ${terminal}`));

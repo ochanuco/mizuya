@@ -41,7 +41,6 @@ import {
 	fakeChakai,
 	fakeDiscord,
 	fakeEngine,
-	fakeHishaku,
 	OWNER,
 	press,
 	say,
@@ -93,9 +92,7 @@ const setup = async (
 		akarin?: boolean;
 		seatReplied?: () => void;
 		issues?: IssueTracker;
-		hishaku?: ReturnType<typeof fakeHishaku>;
 		chakai?: ReturnType<typeof fakeChakai>;
-		findWorkBranches?: IntakeDeps["findWorkBranches"];
 		labelSeatPulls?: IntakeDeps["labelSeatPulls"];
 		tellTalking?: IntakeDeps["tellTalking"];
 		/** 受付を作り直すときに、同じ Discord を渡す。 */
@@ -139,8 +136,6 @@ const setup = async (
 				}
 			: null,
 		engine: o.engine,
-		hishaku: opts.hishaku?.hishaku ?? null,
-		findWorkBranches: opts.findWorkBranches ?? null,
 		labelSeatPulls: opts.labelSeatPulls ?? null,
 		seats,
 		approvals: await openApprovalStore(stateDir),
@@ -348,7 +343,7 @@ describe("新しい投稿", () => {
 });
 
 describe("投稿への返事", () => {
-	it("席が完了か質問を返したら seatReplied を呼び、途中経過では呼ばない", async () => {
+	it("席が返事を書いたら seatReplied を呼び、途中経過では呼ばない", async () => {
 		let replied = 0;
 		const s = await setup({ seatReplied: () => replied++ });
 		const seat = await openPost(s);
@@ -397,36 +392,28 @@ describe("投稿への返事", () => {
 	});
 });
 
-describe("席の質問", () => {
-	it("投稿に書いてタグを決めてほしいにし、返事を答えとして返す", async () => {
+describe("決めてほしいで終えた席", () => {
+	it("投稿に書いてタグを決めてほしいにし、返事を次のターンとして渡す", async () => {
 		const s = await setup();
 		const seat = await openPost(s);
 		const q = seatMessage({
-			type: "question",
+			type: "worker_done",
 			dispatchId: seat.dispatchId,
-			body: "どのブランチに push しますか？",
+			body: "どのブランチに push しますか？\n状態: 決めてほしい",
 		});
 		await s.intake.onSeatMessage(q);
 		expect(s.d.sentTo("p1").at(-1)).toBe(
 			`<@${OWNER}> どのブランチに push しますか？`,
 		);
 		expect(s.d.tagsOf("p1")).toEqual(["tag-decide"]);
-		expect(s.seats.get("p1")?.status).toBe("asking");
-
-		// ask のあとターンを終えた知らせは投稿に出さない
-		await s.intake.onSeatMessage(
-			seatMessage({
-				type: "escalation",
-				dispatchId: seat.dispatchId,
-				stopReason: "finished",
-				body: "端末の出力",
-			}),
-		);
-		expect(s.d.sentTo("p1")).toHaveLength(1);
+		expect(s.seats.get("p1")?.status).toBe("waiting");
 
 		await s.intake.handle(say("p1", "dev/typo で"));
-		expect(s.o.opsOf("reply")).toEqual([
-			{ messageId: q.id, body: expect.stringContaining("dev/typo で") },
+		expect(s.o.opsOf("send")).toEqual([
+			expect.objectContaining({
+				dispatchId: seat.dispatchId,
+				body: expect.stringContaining("dev/typo で"),
+			}),
 		]);
 		expect(s.seats.get("p1")?.status).toBe("working");
 		expect(s.d.tagsOf("p1")).toEqual(["tag-working"]);
@@ -458,9 +445,9 @@ describe("取り消せない操作で止まったとき", () => {
 		const op = { tool: "Bash", target: "gh pr merge 3" };
 		s.ledger.addPending("p1", { operation: op, reason: "gh pr merge は…" });
 		const q = seatMessage({
-			type: "question",
+			type: "worker_done",
 			dispatchId: seat.dispatchId,
-			body: "PR をマージしてよいですか",
+			body: "PR をマージしてよいですか\n状態: 決めてほしい",
 		});
 		await s.intake.onSeatMessage(q);
 		const asked = s.d.sentTo("p1").at(-1) ?? "";
@@ -475,7 +462,7 @@ describe("取り消せない操作で止まったとき", () => {
 			grant_id: "g1",
 			operations: [op],
 		});
-		const [reply] = s.o.opsOf("reply") as { body: string }[];
+		const [reply] = s.o.opsOf("send") as { body: string }[];
 		expect(reply?.body).toContain("1 回だけ許可した");
 
 		await s.intake.onSeatMessage(
@@ -505,14 +492,14 @@ describe("取り消せない操作で止まったとき", () => {
 		});
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "push してよい？",
+				body: "push してよい？\n状態: 決めてほしい",
 			}),
 		);
 		await s.intake.handle(say("p1", "いや、dev/ にして"));
 		expect(existsSync(grantPathOf(guardDirOf(s.stateDir), "p1"))).toBe(false);
-		const [reply] = s.o.opsOf("reply") as { body: string }[];
+		const [reply] = s.o.opsOf("send") as { body: string }[];
 		expect(reply?.body).toContain("いや、dev/ にして");
 		expect(reply?.body).not.toContain("許可した");
 	});
@@ -526,9 +513,9 @@ describe("取り消せない操作で止まったとき", () => {
 		});
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "push してよい？",
+				body: "push してよい？\n状態: 決めてほしい",
 			}),
 		);
 		expect(s.d.sent.every((m) => m.buttons === undefined)).toBe(true);
@@ -559,13 +546,16 @@ describe("取り消せない操作で止まったとき", () => {
 		expect(JSON.parse(readFileSync(grantPath, "utf8")).grant_id).toBe("g1");
 		expect(s.sys.edited.get(asked)?.content).toContain("許可済み");
 		expect(s.d.sentTo("p1").join()).toContain("git push origin main");
-		const [reply] = s.o.opsOf("reply") as { body: string }[];
+		const [reply] = s.o.opsOf("send") as { body: string }[];
 		expect(reply?.body).toContain("1 回だけ許可した");
 
 		await s.intake.press(press("p1", asked, "approval:grant"));
 		await s.intake.handle(say("p1", "OK"));
 		expect(events(s)).toEqual(["requested", "granted"]);
-		expect(s.o.opsOf("reply")).toHaveLength(1);
+		// 後の OK は席への返事として渡り、許可は重ねない
+		const sent = s.o.opsOf("send") as { body: string }[];
+		expect(sent).toHaveLength(2);
+		expect(sent[1]?.body).not.toContain("許可した");
 	});
 
 	it("却下のボタンは投稿を却下済みに書き換え、許可も席への返事もしない", async () => {
@@ -574,7 +564,6 @@ describe("取り消せない操作で止まったとき", () => {
 		await s.intake.press(press("p1", asked, "approval:deny"));
 		expect(s.sys.edited.get(asked)?.content).toContain("却下済み");
 		expect(existsSync(grantPathOf(guardDirOf(s.stateDir), "p1"))).toBe(false);
-		expect(s.o.opsOf("reply")).toEqual([]);
 		expect(s.o.opsOf("send")).toEqual([]);
 		expect(events(s)).toEqual(["requested", "dismissed"]);
 	});
@@ -624,7 +613,6 @@ describe("取り消せない操作で止まったとき", () => {
 		expect(existsSync(grantPathOf(guardDirOf(s.stateDir), "p1"))).toBe(false);
 		expect(events(s)).toEqual(["requested", "dismissed"]);
 		expect(s.seats.get("p1")).toBeNull();
-		expect(s.o.opsOf("reply")).toEqual([]);
 	});
 
 	it("止めた操作を残したまま報告してきたら、完了にせず許可を待つ", async () => {
@@ -848,7 +836,6 @@ describe("席の完了報告", () => {
 describe("完了したあと残している席", () => {
 	const done = (dispatchId: string | null, body: string) =>
 		seatMessage({ type: "worker_done", dispatchId, body });
-	const MAC = "mac-example";
 
 	it("残している間に書かれた続きは、生きている席にそのまま渡す", async () => {
 		const s = await setup();
@@ -880,17 +867,13 @@ describe("完了したあと残している席", () => {
 		expect(s.o.opsOf("stopSeat")).toEqual([]);
 	});
 
-	it("残す時間を過ぎたら止めた席にせず、会話を預けて返し worktree ごと閉じる", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
+	it("残す時間を過ぎたら止めた席にせず、worktree ごと閉じる", async () => {
+		const s = await setup();
 		const seat = await openPost(s);
 		await s.intake.onSeatMessage(
 			done(seat.dispatchId, "直しました\n状態: 完了"),
 		);
 		await expireLinger(s);
-		expect(h.opsOf("push")).toEqual([
-			{ number: 1234, generation: 1, cwd: "/seats/seat-p1", release: true },
-		]);
 		expect(s.o.opsOf("removeWorktree")).toEqual(["/seats/seat-p1"]);
 		expect(s.seats.get("p1")).toBeNull();
 		expect(s.d.tagsOf("p1")).toEqual(["tag-done"]);
@@ -920,9 +903,9 @@ describe("完了したあと残している席", () => {
 		const first = await openPost(s, "p1");
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: first.dispatchId,
-				body: "?",
+				body: "?\n状態: 決めてほしい",
 			}),
 		);
 		s.advance(3 * 60 * 60_000);
@@ -946,35 +929,6 @@ describe("完了したあと残している席", () => {
 		expect(s.standup.map((x) => x.kind)).toEqual(["patrol"]);
 		expect(s.seats.get(id)).toBeNull();
 		expect(s.o.opsOf("removeWorktree")).toEqual([`/seats/seat-${id}`]);
-	});
-
-	it("残している席を Mac に頼まれたら、すぐ預けて返し貸し出し中にする", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		const seat = await openPost(s);
-		await s.intake.onSeatMessage(
-			done(seat.dispatchId, "直しました\n状態: 完了"),
-		);
-		h.behavior.renew = () => ok({ releaseRequestedBy: MAC });
-		await s.intake.renewLeases();
-		expect(h.opsOf("push")).toEqual([
-			{ number: 1234, generation: 1, cwd: "/seats/seat-p1", release: true },
-		]);
-		expect(s.seats.get("p1")).toMatchObject({ status: "lent", doneAt: null });
-		expect(s.d.tagsOf("p1")).toEqual(["tag-handoff"]);
-	});
-
-	it("作業中に Mac に頼まれていれば、完了したところで残さずに渡す", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		const seat = await openPost(s);
-		h.behavior.renew = () => ok({ releaseRequestedBy: MAC });
-		await s.intake.renewLeases();
-		await s.intake.onSeatMessage(
-			done(seat.dispatchId, "直しました\n状態: 完了"),
-		);
-		expect(h.opsOf("push")).toHaveLength(1);
-		expect(s.seats.get("p1")?.status).toBe("lent");
 	});
 
 	it("受付を作り直しても終えた時刻を覚えていて、時間がたったら閉じる", async () => {
@@ -1026,9 +980,9 @@ describe("決めてほしいまま時間がたった席", () => {
 		const seat = await openPost(s);
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "どちらにしますか",
+				body: "どちらにしますか\n状態: 決めてほしい",
 			}),
 		);
 		s.advance(60 * 60_000);
@@ -1048,7 +1002,6 @@ describe("決めてほしいまま時間がたった席", () => {
 			spec: string;
 		}[];
 		expect(resume?.path).toBe("/seats/seat-p1");
-		expect(resume?.spec).toContain("「どちらにしますか」");
 		expect(resume?.spec).toContain("ちゃぬ: B で");
 		expect(s.seats.get("p1")?.status).toBe("working");
 		expect(s.d.tagsOf("p1")).toEqual(["tag-working"]);
@@ -1059,9 +1012,9 @@ describe("決めてほしいまま時間がたった席", () => {
 		const seat = await openPost(s);
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "どちらにしますか",
+				body: "どちらにしますか\n状態: 決めてほしい",
 			}),
 		);
 		s.advance(3 * 60 * 60_000);
@@ -1081,7 +1034,11 @@ describe("決めてほしいまま時間がたった席", () => {
 		const s = await setup({ seatLimit: 1 });
 		const seat = await openPost(s, "p1");
 		await s.intake.onSeatMessage(
-			seatMessage({ type: "question", dispatchId: seat.dispatchId, body: "?" }),
+			seatMessage({
+				type: "worker_done",
+				dispatchId: seat.dispatchId,
+				body: "?\n状態: 決めてほしい",
+			}),
 		);
 		s.advance(3 * 60 * 60_000);
 		await s.intake.sleepIdle();
@@ -1122,26 +1079,13 @@ describe("起動時の突き合わせ", () => {
 });
 
 describe("朝会の席", () => {
-	it("朝会の席は聞かせず、報告を決めてほしいことに回して席を閉じる", async () => {
+	it("朝会の席は報告を決めてほしいことに回して席を閉じる", async () => {
 		const s = await setup();
 		const id = await s.intake.startStandup("朝会の spec");
 		const seat = s.seats.get(id);
 		expect(seat?.standup).toBe(true);
 		const [start] = s.o.opsOf("startSeat") as { name: string; spec: string }[];
 		expect(start?.name).toBe(`seat-${id}`);
-
-		const q = seatMessage({
-			type: "question",
-			dispatchId: seat?.dispatchId ?? null,
-			body: "?",
-		});
-		await s.intake.onSeatMessage(q);
-		expect(s.o.opsOf("reply")).toEqual([
-			{
-				messageId: q.id,
-				body: expect.stringContaining("朝会と見回りでは持ち主に聞けない"),
-			},
-		]);
 
 		s.ledger.addPending(id, {
 			operation: { tool: "Bash", target: "gh pr merge 1" },
@@ -1305,9 +1249,9 @@ describe("起動し直して", () => {
 		const seat = await openPost(s);
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "どれにしますか",
+				body: "どれにしますか\n状態: 決めてほしい",
 			}),
 		);
 		await s.intake.handle(say("p1", "起動し直して"));
@@ -1320,9 +1264,7 @@ describe("起動し直して", () => {
 		}[];
 		expect(resume?.path).toBe("/seats/seat-p1");
 		expect(resume?.spec).toContain("起動し直した");
-		expect(resume?.spec).toContain("「どれにしますか」");
 		expect(s.o.opsOf("send")).toEqual([]);
-		expect(s.o.opsOf("reply")).toEqual([]);
 		expect(s.d.sentTo("p1").at(-1)).toContain("起動し直します");
 		expect(s.seats.get("p1")?.status).toBe("working");
 		expect(s.d.tagsOf("p1")).toEqual(["tag-working"]);
@@ -1416,7 +1358,7 @@ describe("席の返事の添付", () => {
 		expect(s.d.tagsOf("p1")).toEqual(["tag-done"]);
 	});
 
-	it("ask と status の添付も付け、chimera の行は chimera から取って付ける", async () => {
+	it("途中経過と返事の添付も付け、chimera の行は chimera から取って付ける", async () => {
 		const chimera = vi.fn(async (id: string) =>
 			ok({
 				name: `${id}.png`,
@@ -1434,9 +1376,9 @@ describe("席の返事の添付", () => {
 		);
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "どちらにしますか\nchimera: abc123\n添付: out/shot.png\n添付: ../secret.txt",
+				body: "どちらにしますか\nchimera: abc123\n添付: out/shot.png\n添付: ../secret.txt\n状態: 決めてほしい",
 			}),
 		);
 		const posted = s.d.sent.filter((m) => m.channelId === "p1");
@@ -1450,8 +1392,6 @@ describe("席の返事の添付", () => {
 			"どちらにしますか\n\n添付できなかったもの:\n- ../secret.txt（out/ の外のパス）",
 		);
 		expect(posted[1]?.files).toEqual(["abc123.png", "shot.png"]);
-		// 席が覚える質問は添付の行を外した本文
-		expect(s.seats.get("p1")?.question).toBe(posted[1]?.content);
 		expect(chimera).toHaveBeenCalledTimes(2);
 	});
 });
@@ -1467,9 +1407,9 @@ describe("作業中かを Discord で見せる", () => {
 
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "どちらにしますか",
+				body: "どちらにしますか\n状態: 決めてほしい",
 			}),
 		);
 		s.tick();
@@ -1486,9 +1426,9 @@ describe("作業中かを Discord で見せる", () => {
 
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "どちらにしますか",
+				body: "どちらにしますか\n状態: 決めてほしい",
 			}),
 		);
 		expect(s.d.reactionsOn("p1", "p1")).toEqual(["❓"]);
@@ -1596,6 +1536,64 @@ describe("作業中かを Discord で見せる", () => {
 		expect(store.get("p1")).not.toHaveProperty("panelId");
 	});
 
+	it("質問待ちと Mac への貸し出しを持っていた前の seats.json も読み、返事を待つ席と worktree の無い止めた席にする", async () => {
+		const dir = tempDir();
+		mkdirSync(dir, { recursive: true });
+		const seat = (status: string, path: string | null) => ({
+			status,
+			path,
+			terminal: null,
+			dispatch_id: null,
+			dispatch_ids: [],
+			question_id: "q1",
+			question: "どちらにしますか",
+			expect_stop: true,
+			waiting_since: 0,
+			pending: [],
+			queued_at: null,
+			standup: false,
+			lease: 3,
+			continuation: null,
+			lend: null,
+			release_requested: null,
+			takeback: null,
+		});
+		writeFileSync(
+			join(dir, "seats.json"),
+			JSON.stringify({
+				seats: {
+					p1: seat("asking", "/seats/seat-p1"),
+					p2: {
+						...seat("lent", null),
+						pending: ["Mac にいる間の返事"],
+						lend: {
+							number: 1234,
+							saved_at: 0,
+							generation: 3,
+							mac: true,
+							requested: true,
+							buttons: ["m1"],
+							confirms: [],
+						},
+					},
+				},
+				numbers: { p1: 1234, p2: 5678 },
+			}),
+		);
+		const store = await openSeatStore(dir);
+		expect(store.get("p1")).toMatchObject({
+			status: "waiting",
+			path: "/seats/seat-p1",
+		});
+		expect(store.get("p2")).toMatchObject({
+			status: "sleeping",
+			path: null,
+			pending: ["Mac にいる間の返事"],
+		});
+		expect(store.get("p1")).not.toHaveProperty("lease");
+		expect(store.get("p2")).not.toHaveProperty("lend");
+	});
+
 	it("作業中の席の数を数える。朝会と待っている席は数えない", async () => {
 		const s = await setup();
 		const seat = await openPost(s);
@@ -1609,9 +1607,9 @@ describe("作業中かを Discord で見せる", () => {
 
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "どちらにしますか",
+				body: "どちらにしますか\n状態: 決めてほしい",
 			}),
 		);
 		expect(s.intake.summary()).toEqual({
@@ -1842,9 +1840,9 @@ describe("不要のボタン", () => {
 		if (!posted.ok) throw new Error("button post failed");
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "定期の確認です。対応しますか？",
+				body: "定期の確認です。対応しますか？\n状態: 決めてほしい",
 			}),
 		);
 		expect(s.d.sent.every((m) => m.buttons === undefined)).toBe(true);
@@ -1864,9 +1862,9 @@ describe("不要のボタン", () => {
 		);
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "どちらにしますか",
+				body: "どちらにしますか\n状態: 決めてほしい",
 			}),
 		);
 		expect(s.sys.sent).toEqual([]);
@@ -1880,7 +1878,6 @@ describe("不要のボタン", () => {
 		await s.intake.press(press("p1", asked, "thread:dismiss"));
 		expect(s.seats.get("p1")).toBeNull();
 		expect(s.o.opsOf("removeWorktree")).toEqual([path]);
-		expect(s.o.opsOf("reply")).toEqual([]);
 		expect(s.d.tagsOf("p1")).toEqual(["tag-done"]);
 		expect(s.sys.edited.get(asked)?.content).toBe(
 			`${DISMISS_ASK}\n\n不要として閉じました。`,
@@ -2100,9 +2097,9 @@ describe("/ai コマンド", () => {
 
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "どちらにしますか",
+				body: "どちらにしますか\n状態: 決めてほしい",
 			}),
 		);
 		expect(s.o.opsOf("switchModel")).toEqual([
@@ -2112,7 +2109,7 @@ describe("/ai コマンド", () => {
 			"ちゃぬ がモデルを 既定のモデル → Sonnet に変えました",
 		);
 		expect(s.seats.get("p1")).toMatchObject({
-			status: "asking",
+			status: "waiting",
 			model: "sonnet",
 			modelChange: null,
 		});
@@ -2294,648 +2291,11 @@ describe("GitHub の issue", () => {
 	});
 });
 
-describe("hishaku の番号", () => {
-	const done = (dispatchId: string | null, body: string) =>
-		seatMessage({ type: "worker_done", dispatchId, body });
-	const ID = "11111111-2222-4333-8444-555555555555";
-
-	it("席を作るときに番号を取って投稿ごとに残し、件名の頭に付け、その番号の ID で起こす", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		await openPost(s);
-		expect(h.opsOf("createSession")).toEqual([
-			{
-				postId: "p1",
-				agent: "claude",
-				title: "README の誤字",
-				repo: null,
-				branch: null,
-			},
-		]);
-		expect(s.seats.numberOf("p1")).toBe(1234);
-		expect(s.d.channels.get("p1")?.name).toBe("[1234] README の誤字");
-		expect(h.opsOf("prepare")).toEqual([
-			{ number: 1234, cwd: "/seats/seat-p1" },
-		]);
-		const [start] = s.o.opsOf("startSeat") as {
-			how: unknown;
-			spec: string;
-			title: string;
-			lease: unknown;
-		}[];
-		expect(start?.how).toEqual({ sessionId: ID, resume: false });
-		// hs turn で走らせる席は、借りた番号と世代で会話を続けて預ける
-		expect(start?.lease).toEqual({ number: 1234, generation: 1 });
-		expect(start?.spec).toContain("この投稿の hishaku の番号: 1234");
-		// 席の端末の題には番号を付けない
-		expect(start?.title).toBe("README の誤字");
-		expect(s.seats.get("p1")?.lease).toBe(1);
-		// 受付を作り直しても同じ番号を使う
-		const reopened = await openSeatStore(s.stateDir);
-		expect(reopened.numberOf("p1")).toBe(1234);
-	});
-
-	it("仕事チャンネルの依頼から立てた投稿は、要約の件名の頭に番号を付ける", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		await s.intake.handle(envelope({}));
-		expect(s.d.posts[0]?.name).toBe("請求書の整理");
-		expect(s.d.channels.get("thread1")?.name).toBe("[1234] 請求書の整理");
-	});
-
-	it("Manager に届かなければ番号なしで今の起動のまま始める", async () => {
-		const h = fakeHishaku();
-		h.behavior.create = () =>
-			err({ type: "HishakuFailed", reason: "POST /v1/sessions 503" });
-		const s = await setup({ hishaku: h });
-		await openPost(s);
-		expect(s.seats.numberOf("p1")).toBeNull();
-		expect(s.d.channels.get("p1")?.name).toBe("README の誤字");
-		expect(h.opsOf("prepare")).toEqual([]);
-		const [start] = s.o.opsOf("startSeat") as { how: unknown; spec: string }[];
-		expect(start?.how).toBe("start");
-		expect(start?.spec).not.toContain("hishaku の番号");
-	});
-
-	it("hs prepare が失敗したら warn を残して今の起動に戻す", async () => {
-		const h = fakeHishaku();
-		h.behavior.prepare = () =>
-			err({ type: "HishakuFailed", reason: "hs: Manager に届きません" });
-		const s = await setup({ hishaku: h });
-		await openPost(s);
-		const [start] = s.o.opsOf("startSeat") as { how: unknown }[];
-		expect(start?.how).toBe("start");
-		expect(s.seats.get("p1")?.lease).toBeNull();
-		expect(s.seats.get("p1")?.status).toBe("working");
-	});
-
-	it("他の機械が借りていれば席を起こさず、書き込みを溜めて取り戻すボタンを出す", async () => {
-		const h = fakeHishaku();
-		h.behavior.prepare = () =>
-			err({
-				type: "LeaseHeld",
-				holder: "mac-example",
-				leaseExpiresAt: "2026-11-05T08:02:00.000Z",
-			});
-		const s = await setup({ hishaku: h });
-		s.d.addThread("p1", "README の誤字");
-		await s.intake.handle(say("p1", "README の誤字を直して", { first: true }));
-		expect(s.o.opsOf("startSeat")).toHaveLength(1);
-		const seat = s.seats.get("p1");
-		expect(seat?.status).toBe("lent");
-		expect(seat?.pending.join()).toContain("README の誤字を直して");
-		expect(s.sys.sent.at(-1)).toMatchObject({
-			content:
-				"いまは Mac で作業中です（1234）。この書き込みは Mac が返したあとに席へ渡します。すぐこちらで続けるなら「取り戻す」を押してください。",
-			buttons: ["lend:takeback"],
-		});
-		expect(s.d.tagsOf("p1")).toEqual(["tag-handoff"]);
-	});
-
-	it("持ち主が自分のままなら（前の受付が返さずに落ちた）取り直して起こす", async () => {
-		const h = fakeHishaku();
-		let n = 0;
-		h.behavior.prepare = () =>
-			n++ === 0
-				? err({ type: "LeaseHeld", holder: "box01", leaseExpiresAt: "" })
-				: ok({ agent: "claude", sessionId: ID, resume: true, generation: 5 });
-		const s = await setup({ hishaku: h });
-		await openPost(s);
-		expect(h.opsOf("prepare")).toEqual([
-			{ number: 1234, cwd: "/seats/seat-p1" },
-			{ number: 1234, cwd: "/seats/seat-p1", takeover: true },
-		]);
-		expect(s.seats.get("p1")?.lease).toBe(5);
-	});
-
-	it("完了で閉じるときは会話を預けて貸し出しを返してから worktree を消す", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		const seat = await openPost(s);
-		await s.intake.onSeatMessage(
-			done(seat.dispatchId, "直しました\n状態: 完了"),
-		);
-		expect(h.opsOf("push")).toEqual([]);
-		await expireLinger(s);
-		expect(h.opsOf("push")).toEqual([
-			{ number: 1234, generation: 1, cwd: "/seats/seat-p1", release: true },
-		]);
-		const ops = s.o.calls.map((c) => c.op);
-		expect(ops.indexOf("stopSeat")).toBeLessThan(ops.indexOf("removeWorktree"));
-		expect(s.seats.numberOf("p1")).toBe(1234);
-	});
-
-	it("完了のあとにまた書くと同じ番号の会話を続け、やりとりの代わりに返事だけを渡す", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		const seat = await openPost(s);
-		await s.intake.onSeatMessage(
-			done(seat.dispatchId, "直しました\n状態: 完了"),
-		);
-		await expireLinger(s);
-		h.behavior.prepare = () =>
-			ok({ agent: "claude", sessionId: ID, resume: true, generation: 2 });
-		await s.intake.handle(say("p1", "もう一か所あった"));
-		expect(h.opsOf("createSession")).toHaveLength(1);
-		const starts = s.o.opsOf("startSeat") as { how: unknown; spec: string }[];
-		expect(starts[1]?.how).toEqual({ sessionId: ID, resume: true });
-		expect(starts[1]?.spec).toContain("もう一か所あった");
-		expect(starts[1]?.spec).not.toContain(PREAMBLE);
-		expect(starts[1]?.spec).not.toContain("--- ここまで ---");
-	});
-
-	it("完了のあとに Manager に届かなければ、これまでのやりとりを渡す", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		const seat = await openPost(s);
-		await s.intake.onSeatMessage(
-			done(seat.dispatchId, "直しました\n状態: 完了"),
-		);
-		await expireLinger(s);
-		h.behavior.prepare = () =>
-			err({ type: "HishakuFailed", reason: "hs: Manager に届きません" });
-		await s.intake.handle(say("p1", "もう一か所あった"));
-		const starts = s.o.opsOf("startSeat") as { how: unknown; spec: string }[];
-		expect(starts[1]?.how).toBe("start");
-		expect(starts[1]?.spec.startsWith(PREAMBLE)).toBe(true);
-		expect(starts[1]?.spec).toContain("--- ここまで ---");
-	});
-
-	it("起動し直すときは会話を預けて返してから、同じ番号を借り直して起こす", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		await openPost(s);
-		h.behavior.prepare = () =>
-			ok({ agent: "claude", sessionId: ID, resume: true, generation: 2 });
-		await s.intake.handle(say("p1", "起動し直して"));
-		expect(h.calls.map((c) => c.op)).toEqual([
-			"createSession",
-			"prepare",
-			"push",
-			"prepare",
-		]);
-		const [resume] = s.o.opsOf("resumeSeat") as { how: unknown }[];
-		expect(resume?.how).toEqual({ sessionId: ID, resume: true });
-		expect(s.seats.get("p1")?.lease).toBe(2);
-	});
-
-	it("引き継ぎでは会話を預けて返したことを確かめ、返事に hs open を付ける", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		const seat = await openPost(s);
-		await s.intake.onSeatMessage(
-			done(
-				seat.dispatchId,
-				"わかりました。席はここで止めて、続きは Mac で開けるようにしました。\nhttps://github.com/example/app/issues/9\n状態: 引き継ぎ",
-			),
-		);
-		expect(h.opsOf("push")).toEqual([
-			{ number: 1234, generation: 1, cwd: "/seats/seat-p1", release: true },
-		]);
-		const reply = s.d.sentTo("p1").at(-1) ?? "";
-		expect(
-			reply.endsWith(
-				"https://github.com/example/app/issues/9\n\n`hs open 1234`",
-			),
-		).toBe(true);
-		expect(s.d.tagsOf("p1")).toEqual(["tag-handoff"]);
-		expect(s.activity.map((e) => e.kind)).toEqual(["handoff"]);
-		expect(s.seats.get("p1")?.status).toBe("lent");
-		expect(s.o.opsOf("removeWorktree")).toEqual(["/seats/seat-p1"]);
-	});
-
-	it("引き継ぎでは預ける前に作業ブランチを meta に書き、書けなくても止める流れを続ける", async () => {
-		const h = fakeHishaku();
-		h.behavior.update = () =>
-			err({ type: "HishakuFailed", reason: "PATCH /v1/sessions/1234 503" });
-		const dirs: string[] = [];
-		const s = await setup({
-			hishaku: h,
-			findWorkBranches: async (dir) => {
-				dirs.push(dir);
-				return [{ repo: "example/app", branch: "dev/fix" }];
-			},
-		});
-		const seat = await openPost(s);
-		await s.intake.onSeatMessage(
-			done(seat.dispatchId, "Mac に引き継ぎます\n状態: 引き継ぎ"),
-		);
-		expect(dirs).toEqual(["/seats/seat-p1"]);
-		const ops = h.calls.map((c) => c.op);
-		expect(ops.slice(ops.indexOf("update"))).toEqual(["update", "push"]);
-		expect(h.opsOf("update")).toEqual([
-			{ number: 1234, repo: "example/app", branch: "dev/fix" },
-		]);
-		expect(s.d.sentTo("p1").at(-1)).toContain("`hs open 1234`");
-		expect(s.seats.get("p1")?.status).toBe("lent");
-	});
-
-	it("引き継ぎで会話を預けられなければ hs open を付けず、そう書き添える", async () => {
-		const h = fakeHishaku();
-		h.behavior.push = () =>
-			err({ type: "HishakuFailed", reason: "hs: Manager に届きません" });
-		const s = await setup({ hishaku: h });
-		const seat = await openPost(s);
-		await s.intake.onSeatMessage(
-			done(seat.dispatchId, "Mac に引き継ぎます\n状態: 引き継ぎ"),
-		);
-		const reply = s.d.sentTo("p1").at(-1) ?? "";
-		expect(reply).not.toContain("hs open");
-		expect(reply).toContain("申し送り issue から始めます");
-	});
-
-	it("寝かせる席は会話を預けて返し、起こすときに借り直す", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		const seat = await openPost(s);
-		await s.intake.onSeatMessage(
-			done(seat.dispatchId, "どちらにしますか\n状態: 決めてほしい"),
-		);
-		s.advance(3 * 60 * 60_000);
-		await s.intake.sleepIdle();
-		expect(s.seats.get("p1")?.status).toBe("sleeping");
-		expect(s.seats.get("p1")?.lease).toBeNull();
-		expect(h.opsOf("push")).toHaveLength(1);
-		await s.intake.handle(say("p1", "A で"));
-		expect(h.opsOf("prepare")).toHaveLength(2);
-		expect(s.seats.get("p1")?.status).toBe("working");
-	});
-
-	it("貸し出しを延ばし、取られていたら投稿に一言書いて以後は預けない", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		await openPost(s);
-		await s.intake.renewLeases();
-		expect(h.opsOf("renew")).toEqual([{ number: 1234, generation: 1 }]);
-		h.behavior.renew = () => err({ type: "LeaseStolen" });
-		await s.intake.renewLeases();
-		expect(s.seats.get("p1")?.lease).toBeNull();
-		expect(s.d.sentTo("p1").at(-1)).toContain("別の機械で開かれました");
-		await s.intake.renewLeases();
-		expect(h.opsOf("renew")).toHaveLength(2);
-	});
-
-	it("朝会の席は番号を取らない", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		await s.intake.startStandup("朝会の材料");
-		expect(h.calls).toEqual([]);
-	});
-});
-
-describe("Mac への貸し出しと取り戻し", () => {
-	const done = (dispatchId: string | null, body: string) =>
-		seatMessage({ type: "worker_done", dispatchId, body });
-	const ID = "11111111-2222-4333-8444-555555555555";
-	const MAC = "mac-example";
-	const macHolds = (
-		h: ReturnType<typeof fakeHishaku>,
-		generation: number,
-		pushedAt: string | null = null,
-	) => {
-		h.behavior.meta = () =>
-			ok({
-				holder: MAC,
-				generation,
-				leaseExpiresAt: new Date("2026-11-05T09:00:00Z"),
-				pushedAt: pushedAt === null ? null : new Date(pushedAt),
-				repo: null,
-				branch: null,
-			});
-	};
-	const macReturned = (
-		h: ReturnType<typeof fakeHishaku>,
-		generation: number,
-	) => {
-		h.behavior.meta = () =>
-			ok({
-				holder: null,
-				generation,
-				leaseExpiresAt: null,
-				pushedAt: null,
-				repo: null,
-				branch: null,
-			});
-	};
-	const asked = (h: ReturnType<typeof fakeHishaku>) => {
-		h.behavior.renew = () => ok({ releaseRequestedBy: MAC });
-	};
-	/** Mac に頼まれ、手が止まっている席を渡したところまで進める。 */
-	const lend = async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		const seat = await openPost(s);
-		await s.intake.onSeatMessage(
-			done(seat.dispatchId, "どちらにしますか\n状態: 決めてほしい"),
-		);
-		asked(h);
-		await s.intake.renewLeases();
-		return { h, s };
-	};
-
-	it("頼まれても作業中なら渡さず、ターンの終わりを待って預けて返し、席を閉じて貸し出し中にする", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		const seat = await openPost(s);
-		asked(h);
-		await s.intake.renewLeases();
-		expect(h.opsOf("push")).toEqual([]);
-		expect(s.seats.get("p1")?.status).toBe("working");
-		expect(s.seats.get("p1")?.releaseRequested).toBe(MAC);
-		await s.intake.onSeatMessage(
-			done(seat.dispatchId, "ここまで直しました\n状態: 決めてほしい"),
-		);
-		expect(h.opsOf("push")).toEqual([
-			{ number: 1234, generation: 1, cwd: "/seats/seat-p1", release: true },
-		]);
-		const ops = s.o.calls.map((c) => c.op);
-		expect(ops.indexOf("stopSeat")).toBeLessThan(ops.indexOf("removeWorktree"));
-		expect(s.seats.get("p1")?.status).toBe("lent");
-		expect(s.sys.sent.at(-1)).toMatchObject({
-			content: "Mac に貸し出しました（1234）。席は止めています。",
-			buttons: ["lend:takeback"],
-		});
-		expect(s.d.tagsOf("p1")).toEqual(["tag-handoff"]);
-	});
-
-	it("手が止まっている席は頼まれたらすぐ渡す。自分の Commander の頼みは渡さない", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		const seat = await openPost(s);
-		await s.intake.onSeatMessage(
-			done(seat.dispatchId, "どちらにしますか\n状態: 決めてほしい"),
-		);
-		h.behavior.renew = () => ok({ releaseRequestedBy: "box01" });
-		await s.intake.renewLeases();
-		expect(s.seats.get("p1")?.status).toBe("waiting");
-		asked(h);
-		await s.intake.renewLeases();
-		expect(h.opsOf("push")).toHaveLength(1);
-		expect(s.seats.get("p1")?.status).toBe("lent");
-	});
-
-	it("貸し出し中は meta を見て、Mac が借りたら再開を、返したら戻ったことを 1 度ずつ書いて状態を戻す", async () => {
-		const { h, s } = await lend();
-		await s.intake.watchLends();
-		expect(s.sys.sentTo("p1").filter((t) => t.startsWith("Mac で"))).toEqual(
-			[],
-		);
-		macHolds(h, 2);
-		s.advance(5 * 60_000);
-		await s.intake.watchLends();
-		await s.intake.watchLends();
-		expect(s.sys.sentTo("p1").filter((t) => t.startsWith("Mac で"))).toEqual([
-			"Mac で再開しました（17:05）。",
-		]);
-		macReturned(h, 2);
-		await s.intake.watchLends();
-		await s.intake.watchLends();
-		expect(
-			s.sys.sentTo("p1").filter((t) => t.startsWith("Mac から戻りました")),
-		).toEqual([
-			"Mac から戻りました。この投稿に書けば、席が前の会話のまま続けます。",
-		]);
-		expect(s.seats.get("p1")).toBeNull();
-		expect(s.d.tagsOf("p1")).toEqual(["tag-decide"]);
-		h.behavior.prepare = () =>
-			ok({ agent: "claude", sessionId: ID, resume: true, generation: 3 });
-		await s.intake.handle(say("p1", "続きをお願い"));
-		const starts = s.o.opsOf("startSeat") as { how: unknown; spec: string }[];
-		expect(starts[1]?.how).toEqual({ sessionId: ID, resume: true });
-		expect(starts[1]?.spec).toContain("続きをお願い");
-	});
-
-	it("引き継ぎの貸し出し待ちは、見回りの合間に Mac が借りて返しても世代が進んでいれば戻ったと分かる", async () => {
-		const h = fakeHishaku();
-		const s = await setup({ hishaku: h });
-		const seat = await openPost(s);
-		await s.intake.onSeatMessage(
-			done(seat.dispatchId, "Mac に引き継ぎます\n状態: 引き継ぎ"),
-		);
-		macReturned(h, 1);
-		await s.intake.watchLends();
-		expect(s.seats.get("p1")?.status).toBe("lent");
-		macReturned(h, 2);
-		await s.intake.watchLends();
-		expect(s.seats.get("p1")).toBeNull();
-		expect(s.sys.sentTo("p1").at(-1)).toBe(
-			"Mac から戻りました。この投稿に書けば、席が前の会話のまま続けます。",
-		);
-	});
-
-	it("貸し出し中に書かれたら席に渡さずに溜め、Mac が返したら溜めた分を渡して席を起こす", async () => {
-		const { h, s } = await lend();
-		macHolds(h, 2);
-		await s.intake.watchLends();
-		await s.intake.handle(say("p1", "B でお願い"));
-		expect(s.o.opsOf("startSeat")).toHaveLength(1);
-		expect(s.o.opsOf("send")).toEqual([]);
-		expect(s.sys.sent.at(-1)).toMatchObject({
-			content:
-				"いまは Mac で作業中です（1234）。この書き込みは Mac が返したあとに席へ渡します。すぐこちらで続けるなら「取り戻す」を押してください。",
-			buttons: ["lend:takeback"],
-		});
-		macReturned(h, 2);
-		h.behavior.prepare = () =>
-			ok({ agent: "claude", sessionId: ID, resume: true, generation: 3 });
-		await s.intake.watchLends();
-		const starts = s.o.opsOf("startSeat") as { how: unknown; spec: string }[];
-		expect(starts).toHaveLength(2);
-		expect(starts[1]?.how).toEqual({ sessionId: ID, resume: true });
-		expect(starts[1]?.spec).toContain(
-			"Mac に貸している間に持ち主が投稿に書いたこと",
-		);
-		expect(starts[1]?.spec).toContain("B でお願い");
-		expect(s.sys.sentTo("p1")).toContain(
-			"Mac から戻りました。貸し出し中の書き込みを席に渡して、前の会話のまま続けます。",
-		);
-		expect(s.seats.get("p1")?.status).toBe("working");
-		expect(s.seats.get("p1")?.lend).toBeNull();
-	});
-
-	it("取り戻すは確かめてから貸し出しを奪い、席を前の会話のまま起こして両方の bot で知らせる", async () => {
-		const { h, s } = await lend();
-		macHolds(h, 2, "2026-11-05T07:40:00.000Z");
-		await s.intake.watchLends();
-		await s.intake.press(press("p1", "x", "lend:takeback"));
-		expect(s.sys.sent.at(-1)).toMatchObject({
-			content:
-				"Mac はまだ 1234 を持っています（最後に預けたのは 16:40）。取り戻すと、Mac でそのあとに進んだ分は正本に入らず、枝として残ります。",
-			buttons: ["lend:confirm", "lend:cancel"],
-		});
-		expect(h.opsOf("prepare")).toHaveLength(1);
-		const confirm = `sent${s.sys.sent.length}`;
-		h.behavior.prepare = () =>
-			ok({ agent: "claude", sessionId: ID, resume: true, generation: 3 });
-		await s.intake.press(press("p1", confirm, "lend:confirm"));
-		expect(h.opsOf("prepare").at(-1)).toEqual({
-			number: 1234,
-			cwd: "/seats/seat-p1",
-			takeover: true,
-		});
-		const starts = s.o.opsOf("startSeat") as { how: unknown; spec: string }[];
-		expect(starts[1]?.how).toEqual({ sessionId: ID, resume: true });
-		expect(starts[1]?.spec).toContain("Mac からこの投稿の会話を取り戻した");
-		expect(s.sys.sentTo("p1")).toContain(
-			"取り戻しました（世代 3）。席を前の会話のまま起こします。",
-		);
-		expect(s.d.sentTo("p1").at(-1)).toBe(
-			"戻りました。Mac で 16:40 までに進めたところから続けますね。",
-		);
-		expect(s.seats.get("p1")?.status).toBe("working");
-		expect(s.seats.get("p1")?.lease).toBe(3);
-		expect(s.seats.get("p1")?.takeback).toBeNull();
-		expect(s.sys.edited.get(confirm)?.content).toContain("取り戻すと");
-		// 二度押しても何も起きない
-		await s.intake.press(press("p1", confirm, "lend:confirm"));
-		expect(h.opsOf("prepare")).toHaveLength(2);
-	});
-
-	it("Mac が置いた時刻を Manager が知らせなければ、受付が最後に預けた時刻を見せる", async () => {
-		const { h, s } = await lend();
-		macHolds(h, 2);
-		await s.intake.press(press("p1", "x", "lend:takeback"));
-		expect(s.sys.sent.at(-1)?.content).toContain("最後に預けたのは 17:00");
-	});
-
-	it("やめるなら何もせずボタンを外す。持ち主以外の押下は無視する", async () => {
-		const { h, s } = await lend();
-		macHolds(h, 2);
-		await s.intake.press(press("p1", "x", "lend:takeback", "someone"));
-		expect(s.sys.sentTo("p1").some((t) => t.startsWith("Mac はまだ"))).toBe(
-			false,
-		);
-		await s.intake.press(press("p1", "x", "lend:takeback"));
-		const confirm = `sent${s.sys.sent.length}`;
-		await s.intake.press(press("p1", confirm, "lend:confirm", "someone"));
-		await s.intake.press(press("p1", confirm, "lend:cancel"));
-		expect(s.sys.edited.get(confirm)?.content).toContain(
-			"取り戻すのをやめました。",
-		);
-		expect(h.opsOf("prepare")).toHaveLength(1);
-		expect(s.seats.get("p1")?.status).toBe("lent");
-	});
-
-	it("取り戻すを押したときに Mac がもう返していれば、奪わずに戻す", async () => {
-		const { h, s } = await lend();
-		macReturned(h, 2);
-		await s.intake.press(press("p1", "x", "lend:takeback"));
-		expect(s.sys.sentTo("p1").at(-1)).toBe(
-			"Mac から戻りました。この投稿に書けば、席が前の会話のまま続けます。",
-		);
-		expect(s.seats.get("p1")).toBeNull();
-	});
-
-	it("貸し出し中の席は受付を作り直しても貸し出し中のまま読み直す", async () => {
-		const { s } = await lend();
-		const reopened = await openSeatStore(s.stateDir);
-		expect(reopened.get("p1")?.status).toBe("lent");
-		expect(reopened.get("p1")?.lend).toEqual({
-			number: 1234,
-			savedAt: T0,
-			generation: 1,
-			mac: false,
-			requested: true,
-			buttons: [`sent${s.sys.sent.length}`],
-			confirms: [],
-		});
-	});
-
-	/** 貸し出しで出したメッセージのうち、ボタンを外した（本文はそのままで書き換えた）もの。 */
-	const cleared = (s: Awaited<ReturnType<typeof setup>>) =>
-		s.sys.sent
-			.map((m, i) => ({ id: `sent${i + 1}`, content: m.content }))
-			.filter((m) => s.sys.edited.get(m.id)?.content === m.content)
-			.map((m) => m.id);
-	const lastSent = (s: Awaited<ReturnType<typeof setup>>) =>
-		`sent${s.sys.sent.length}`;
-
-	it("Mac から戻ったら、受付を作り直したあとでも、貸し出しで出した取り戻すのボタンをすべて外す", async () => {
-		const { h, s } = await lend();
-		const lent = lastSent(s);
-		macHolds(h, 2);
-		await s.intake.watchLends();
-		await s.intake.handle(say("p1", "B でお願い"));
-		const held = lastSent(s);
-		const r = await setup({
-			hishaku: h,
-			stateDir: s.stateDir,
-			d: s.d,
-			sys: s.sys,
-			seatEngine: s.o,
-		});
-		macReturned(h, 2);
-		await r.intake.watchLends();
-		expect(r.seats.get("p1")?.status).toBe("working");
-		expect(cleared(s)).toEqual([lent, held]);
-		expect(s.sys.edited.get(lent)?.content).toBe(
-			"Mac に貸し出しました（1234）。席は止めています。",
-		);
-	});
-
-	it("取り戻すを確定したら、取り戻すと確認のボタンをすべて外す", async () => {
-		const { h, s } = await lend();
-		const lent = lastSent(s);
-		macHolds(h, 2);
-		await s.intake.watchLends();
-		await s.intake.press(press("p1", lent, "lend:takeback"));
-		const first = lastSent(s);
-		await s.intake.press(press("p1", lent, "lend:takeback"));
-		const second = lastSent(s);
-		h.behavior.prepare = () =>
-			ok({ agent: "claude", sessionId: ID, resume: true, generation: 3 });
-		await s.intake.press(press("p1", second, "lend:confirm"));
-		expect(s.seats.get("p1")?.status).toBe("working");
-		expect(cleared(s)).toEqual([lent, first, second]);
-	});
-
-	it("やめたら確認のボタンをすべて外し、貸し出しは続くので取り戻すのボタンは残す", async () => {
-		const { h, s } = await lend();
-		const lent = lastSent(s);
-		macHolds(h, 2);
-		await s.intake.press(press("p1", lent, "lend:takeback"));
-		const first = lastSent(s);
-		await s.intake.press(press("p1", lent, "lend:takeback"));
-		const second = lastSent(s);
-		await s.intake.press(press("p1", second, "lend:cancel"));
-		expect(cleared(s)).toEqual([first]);
-		expect(s.sys.edited.get(second)?.content).toContain(
-			"取り戻すのをやめました。",
-		);
-		expect(s.sys.edited.has(lent)).toBe(false);
-		expect(s.seats.get("p1")?.lend?.confirms).toEqual([]);
-		expect(s.seats.get("p1")?.lend?.buttons).toEqual([lent]);
-	});
-
-	it("貸し出し中の投稿を閉じたら、取り戻すのボタンを外す", async () => {
-		const { s } = await lend();
-		const lent = lastSent(s);
-		await s.intake.press(press("p1", "x", "thread:dismiss"));
-		expect(s.seats.get("p1")).toBeNull();
-		expect(cleared(s)).toEqual([lent]);
-	});
-
-	it("ボタンを外せなくても、Mac から戻る流れは止めない", async () => {
-		const { h, s } = await lend();
-		vi.mocked(s.sys.api.editMessage).mockResolvedValueOnce(
-			err(externalServiceUnavailable({ service: "discord" })),
-		);
-		macReturned(h, 2);
-		await s.intake.watchLends();
-		expect(s.seats.get("p1")).toBeNull();
-		expect(s.sys.sentTo("p1").at(-1)).toBe(
-			"Mac から戻りました。この投稿に書けば、席が前の会話のまま続けます。",
-		);
-	});
-});
-
 describe("件名の状態の絵文字", () => {
 	const done = (dispatchId: string | null, body: string) =>
 		seatMessage({ type: "worker_done", dispatchId, body });
 	/** 状態のタグに絵文字を付けたフォーラムで受付を作る。 */
-	const emojiSetup = async (
-		opts: { hishaku?: ReturnType<typeof fakeHishaku>; seatLimit?: number } = {},
-	) => {
+	const emojiSetup = async (opts: { seatLimit?: number } = {}) => {
 		const d = fakeDiscord();
 		const forum = d.channels.get(FORUM);
 		if (!forum) throw new Error("no forum");
@@ -2954,19 +2314,19 @@ describe("件名の状態の絵文字", () => {
 	const HOUR = 60 * 60_000;
 
 	it.each([
-		["決めてほしい", "🤔[1234] README の誤字"],
-		["引き継ぎ", "👨‍💼[1234] README の誤字"],
+		["決めてほしい", "🤔 README の誤字"],
+		["引き継ぎ", "👨‍💼 README の誤字"],
 	])(
 		"%s になったら、投稿が 60 分放っておかれてから件名の頭に絵文字を付ける",
 		async (status, title) => {
-			const s = await emojiSetup({ hishaku: fakeHishaku() });
+			const s = await emojiSetup();
 			const seat = await openPost(s);
-			expect(nameOf(s)).toBe("[1234] README の誤字");
+			expect(nameOf(s)).toBe("README の誤字");
 			const before = renames(s);
 			await s.intake.onSeatMessage(
 				done(seat.dispatchId, `済みました\n状態: ${status}`),
 			);
-			expect(nameOf(s)).toBe("[1234] README の誤字");
+			expect(nameOf(s)).toBe("README の誤字");
 			expect(renames(s)).toBe(before);
 			expect(s.seats.pendingTitleOf("p1")).toBe(title);
 			await leave(s, HOUR - 60_000);
@@ -2979,7 +2339,7 @@ describe("件名の状態の絵文字", () => {
 	);
 
 	it("60 分のうちに返事をすれば、件名は一度も変えない", async () => {
-		const s = await emojiSetup({ hishaku: fakeHishaku() });
+		const s = await emojiSetup();
 		const seat = await openPost(s);
 		const before = renames(s);
 		await s.intake.onSeatMessage(
@@ -2991,75 +2351,75 @@ describe("件名の状態の絵文字", () => {
 		expect(s.seats.pendingTitleOf("p1")).toBeNull();
 		await leave(s, 2 * HOUR);
 		expect(renames(s)).toBe(before);
-		expect(nameOf(s)).toBe("[1234] README の誤字");
+		expect(nameOf(s)).toBe("README の誤字");
 	});
 
 	it("🤔 が付いたあとに返事が来て作業中に戻ったら、🤔 をすぐ外す", async () => {
-		const s = await emojiSetup({ hishaku: fakeHishaku() });
+		const s = await emojiSetup();
 		const seat = await openPost(s);
 		await s.intake.onSeatMessage(
 			done(seat.dispatchId, "どちらにしますか\n状態: 決めてほしい"),
 		);
 		await leave(s, HOUR);
-		expect(nameOf(s)).toBe("🤔[1234] README の誤字");
+		expect(nameOf(s)).toBe("🤔 README の誤字");
 		await s.intake.handle(say("p1", "A で"));
 		expect(s.d.tagsOf("p1")).toEqual(["tag-working"]);
-		expect(nameOf(s)).toBe("[1234] README の誤字");
+		expect(nameOf(s)).toBe("README の誤字");
 	});
 
 	it("待っている間に状態が変われば、付けたい件名と時刻をその状態のものに替える", async () => {
-		const s = await emojiSetup({ hishaku: fakeHishaku() });
+		const s = await emojiSetup();
 		const seat = await openPost(s);
 		const before = renames(s);
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "どちらにしますか",
+				body: "どちらにしますか\n状態: 決めてほしい",
 			}),
 		);
 		await leave(s, 30 * 60_000);
 		await s.intake.onSeatMessage(
 			done(seat.dispatchId, "Mac に引き継ぎます\n状態: 引き継ぎ"),
 		);
-		expect(s.seats.pendingTitleOf("p1")).toBe("👨‍💼[1234] README の誤字");
+		expect(s.seats.pendingTitleOf("p1")).toBe("👨‍💼 README の誤字");
 		await leave(s, 30 * 60_000);
 		expect(renames(s)).toBe(before);
 		await leave(s, 30 * 60_000);
-		expect(nameOf(s)).toBe("👨‍💼[1234] README の誤字");
+		expect(nameOf(s)).toBe("👨‍💼 README の誤字");
 		expect(renames(s)).toBe(before + 1);
 	});
 
 	it("付けたい件名と時刻は受付を作り直しても残り、時刻が来たら付ける", async () => {
-		const s = await emojiSetup({ hishaku: fakeHishaku() });
+		const s = await emojiSetup();
 		const seat = await openPost(s);
 		await s.intake.onSeatMessage(
 			done(seat.dispatchId, "どちらにしますか\n状態: 決めてほしい"),
 		);
 		const reopened = await openSeatStore(s.stateDir);
-		expect(reopened.pendingTitleOf("p1")).toBe("🤔[1234] README の誤字");
+		expect(reopened.pendingTitleOf("p1")).toBe("🤔 README の誤字");
 		expect(reopened.titleDueOf("p1")).toEqual(new Date(T0.getTime() + HOUR));
 		const again = await setup({ stateDir: s.stateDir, d: s.d, sys: s.sys });
 		await again.intake.reconcile();
-		expect(nameOf(again)).toBe("[1234] README の誤字");
+		expect(nameOf(again)).toBe("README の誤字");
 		await leave(again, HOUR);
-		expect(nameOf(again)).toBe("🤔[1234] README の誤字");
+		expect(nameOf(again)).toBe("🤔 README の誤字");
 	});
 
 	it.each([
-		["完了", "tag-done", "🎉[1234] README の誤字"],
-		["見張り中", "tag-watching", "👀[1234] README の誤字"],
+		["完了", "tag-done", "🎉 README の誤字"],
+		["見張り中", "tag-watching", "👀 README の誤字"],
 	])(
 		"%s で残している間はタグだけ変え、席を閉じるときに件名の頭に絵文字を付ける",
 		async (status, tag, title) => {
-			const s = await emojiSetup({ hishaku: fakeHishaku() });
+			const s = await emojiSetup();
 			const seat = await openPost(s);
 			const before = renames(s);
 			await s.intake.onSeatMessage(
 				done(seat.dispatchId, `済みました\n状態: ${status}`),
 			);
 			expect(s.d.tagsOf("p1")).toEqual([tag]);
-			expect(nameOf(s)).toBe("[1234] README の誤字");
+			expect(nameOf(s)).toBe("README の誤字");
 			expect(renames(s)).toBe(before);
 			await expireLinger(s);
 			expect(nameOf(s)).toBe(title);
@@ -3068,7 +2428,7 @@ describe("件名の状態の絵文字", () => {
 	);
 
 	it("残している間に続きを書かれても、件名は一度も変えない", async () => {
-		const s = await emojiSetup({ hishaku: fakeHishaku() });
+		const s = await emojiSetup();
 		const seat = await openPost(s);
 		const before = renames(s);
 		await s.intake.onSeatMessage(
@@ -3084,18 +2444,18 @@ describe("件名の状態の絵文字", () => {
 	});
 
 	it("席が足りなくて残している席を閉じるときも、件名に絵文字を付ける", async () => {
-		const s = await emojiSetup({ hishaku: fakeHishaku(), seatLimit: 1 });
+		const s = await emojiSetup({ seatLimit: 1 });
 		const seat = await openPost(s);
 		await s.intake.onSeatMessage(
 			done(seat.dispatchId, "済みました\n状態: 完了"),
 		);
 		await openPost(s, "p2");
 		expect(s.seats.get("p1")).toBeNull();
-		expect(nameOf(s)).toBe("🎉[1234] README の誤字");
+		expect(nameOf(s)).toBe("🎉 README の誤字");
 	});
 
 	it("順番待ちがあってすぐ閉じるときも、投稿が放っておかれてから件名に絵文字を付ける", async () => {
-		const s = await emojiSetup({ hishaku: fakeHishaku(), seatLimit: 1 });
+		const s = await emojiSetup({ seatLimit: 1 });
 		const seat = await openPost(s);
 		s.d.addThread("p2", "二つ目");
 		await s.intake.handle(say("p2", "二つ目の依頼", { first: true }));
@@ -3104,14 +2464,13 @@ describe("件名の状態の絵文字", () => {
 			done(seat.dispatchId, "済みました\n状態: 完了"),
 		);
 		expect(s.seats.get("p1")).toBeNull();
-		expect(nameOf(s)).toBe("[1234] README の誤字");
+		expect(nameOf(s)).toBe("README の誤字");
 		await leave(s, HOUR);
-		expect(nameOf(s)).toBe("🎉[1234] README の誤字");
+		expect(nameOf(s)).toBe("🎉 README の誤字");
 	});
 
 	it("残している席に閉じる一言が書かれたら、席に渡さずに件名に絵文字を付けて閉じる", async () => {
-		const h = fakeHishaku();
-		const s = await emojiSetup({ hishaku: h });
+		const s = await emojiSetup();
 		const seat = await openPost(s);
 		await s.intake.onSeatMessage(
 			done(seat.dispatchId, "済みました\n状態: 完了"),
@@ -3120,10 +2479,7 @@ describe("件名の状態の絵文字", () => {
 		await s.intake.handle(word);
 		expect(s.o.opsOf("send")).toEqual([]);
 		expect(s.seats.get("p1")).toBeNull();
-		expect(nameOf(s)).toBe("🎉[1234] README の誤字");
-		expect(h.opsOf("push")).toEqual([
-			{ number: 1234, generation: 1, cwd: "/seats/seat-p1", release: true },
-		]);
+		expect(nameOf(s)).toBe("🎉 README の誤字");
 		expect(s.o.opsOf("removeWorktree")).toEqual(["/seats/seat-p1"]);
 		expect(s.d.reactionsOn("p1", word.payload.message_id)).toEqual(["✅"]);
 		expect(s.d.reactionsOn("p1", "p1")).toEqual([]);
@@ -3131,24 +2487,24 @@ describe("件名の状態の絵文字", () => {
 	});
 
 	it("🤔 のあと返事で作業中に戻り、完了で残した席は、閉じるときに 🎉 を付ける", async () => {
-		const s = await emojiSetup({ hishaku: fakeHishaku() });
+		const s = await emojiSetup();
 		const seat = await openPost(s);
 		await s.intake.onSeatMessage(
 			done(seat.dispatchId, "どちらにしますか\n状態: 決めてほしい"),
 		);
 		await leave(s, HOUR);
-		expect(nameOf(s)).toBe("🤔[1234] README の誤字");
+		expect(nameOf(s)).toBe("🤔 README の誤字");
 		await s.intake.handle(say("p1", "A でお願い"));
-		expect(nameOf(s)).toBe("[1234] README の誤字");
+		expect(nameOf(s)).toBe("README の誤字");
 		await s.intake.onSeatMessage(
 			done(seat.dispatchId, "わかりました、ここでやめておきます。\n状態: 完了"),
 		);
 		expect(s.seats.get("p1")?.doneAt).not.toBeNull();
 		await leave(s, HOUR - 60_000);
-		expect(nameOf(s)).toBe("[1234] README の誤字");
+		expect(nameOf(s)).toBe("README の誤字");
 		await expireLinger(s);
 		expect(s.seats.get("p1")).toBeNull();
-		expect(nameOf(s)).toBe("🎉[1234] README の誤字");
+		expect(nameOf(s)).toBe("🎉 README の誤字");
 	});
 
 	it.each([
@@ -3159,37 +2515,40 @@ describe("件名の状態の絵文字", () => {
 		[
 			"ask",
 			(id: string | null) =>
-				seatMessage({ type: "question", dispatchId: id, body: "A か B か" }),
+				seatMessage({
+					type: "worker_done",
+					dispatchId: id,
+					body: "A か B か\n状態: 決めてほしい",
+				}),
 		],
 	])(
 		"%s で待っている席に中止と書かれたら、席に渡さずに完了にして閉じる",
 		async (_kind, wait) => {
-			const h = fakeHishaku();
-			const s = await emojiSetup({ hishaku: h });
+			const s = await emojiSetup();
 			const seat = await openPost(s);
 			await s.intake.onSeatMessage(wait(seat.dispatchId));
 			const word = say("p1", "中止");
 			await s.intake.handle(word);
 			expect(s.o.opsOf("send")).toEqual([]);
-			expect(s.o.opsOf("reply")).toEqual([]);
 			expect(s.seats.get("p1")).toBeNull();
 			expect(s.d.tagsOf("p1")).toEqual(["tag-done"]);
-			expect(nameOf(s)).toBe("🎉[1234] README の誤字");
+			expect(nameOf(s)).toBe("🎉 README の誤字");
 			expect(s.d.reactionsOn("p1", word.payload.message_id)).toEqual(["✅"]);
 			expect(s.d.reactionsOn("p1", "p1")).toEqual([]);
-			expect(h.opsOf("push")).toEqual([
-				{ number: 1234, generation: 1, cwd: "/seats/seat-p1", release: true },
-			]);
 			expect(s.o.opsOf("removeWorktree")).toEqual(["/seats/seat-p1"]);
 			expect(s.d.sentTo("p1").filter((t) => t.includes("中止"))).toEqual([]);
 		},
 	);
 
 	it("止めた席に閉じる一言が書かれたら、起こさずに閉じる", async () => {
-		const s = await emojiSetup({ hishaku: fakeHishaku() });
+		const s = await emojiSetup();
 		const seat = await openPost(s);
 		await s.intake.onSeatMessage(
-			seatMessage({ type: "question", dispatchId: seat.dispatchId, body: "?" }),
+			seatMessage({
+				type: "worker_done",
+				dispatchId: seat.dispatchId,
+				body: "?\n状態: 決めてほしい",
+			}),
 		);
 		s.advance(3 * HOUR);
 		await s.intake.sleepIdle();
@@ -3199,11 +2558,11 @@ describe("件名の状態の絵文字", () => {
 		expect(s.seats.get("p1")).toBeNull();
 		expect(s.o.opsOf("removeWorktree")).toEqual(["/seats/seat-p1"]);
 		expect(s.d.tagsOf("p1")).toEqual(["tag-done"]);
-		expect(nameOf(s)).toBe("🎉[1234] README の誤字");
+		expect(nameOf(s)).toBe("🎉 README の誤字");
 	});
 
 	it("席が作業中なら、閉じる一言もふつうの返事として渡す", async () => {
-		const s = await emojiSetup({ hishaku: fakeHishaku() });
+		const s = await emojiSetup();
 		await openPost(s);
 		await s.intake.handle(say("p1", "終了"));
 		expect(s.o.opsOf("send")).toHaveLength(1);
@@ -3216,21 +2575,21 @@ describe("件名の状態の絵文字", () => {
 	])(
 		"%s で閉じたあとまた書かれて作業中に戻ったら、終わった絵文字を外す",
 		async (status, body) => {
-			const s = await emojiSetup({ hishaku: fakeHishaku() });
+			const s = await emojiSetup();
 			const seat = await openPost(s);
 			await s.intake.onSeatMessage(
 				done(seat.dispatchId, `${body}\n状態: ${status}`),
 			);
 			await expireLinger(s);
-			expect(nameOf(s)).not.toBe("[1234] README の誤字");
+			expect(nameOf(s)).not.toBe("README の誤字");
 			await s.intake.handle(say("p1", "もう少し聞きたい"));
 			expect(s.d.tagsOf("p1")).toEqual(["tag-working"]);
-			expect(nameOf(s)).toBe("[1234] README の誤字");
+			expect(nameOf(s)).toBe("README の誤字");
 		},
 	);
 
 	it("制限で 🎉 を付けられずに待っている間に作業中に戻ったら、🎉 を付けない", async () => {
-		const s = await emojiSetup({ hishaku: fakeHishaku() });
+		const s = await emojiSetup();
 		const seat = await openPost(s);
 		const rename = vi.mocked(s.d.api.renameThread);
 		rename.mockImplementationOnce(async () =>
@@ -3240,12 +2599,12 @@ describe("件名の状態の絵文字", () => {
 			done(seat.dispatchId, "済みました\n状態: 完了"),
 		);
 		await expireLinger(s);
-		expect(s.seats.pendingTitleOf("p1")).toBe("🎉[1234] README の誤字");
+		expect(s.seats.pendingTitleOf("p1")).toBe("🎉 README の誤字");
 		await s.intake.handle(say("p1", "もう少し聞きたい"));
-		expect(s.seats.pendingTitleOf("p1")).toBe("[1234] README の誤字");
+		expect(s.seats.pendingTitleOf("p1")).toBe("README の誤字");
 		s.fireDelayed();
 		await vi.waitFor(() => expect(s.seats.pendingTitleOf("p1")).toBeNull());
-		expect(nameOf(s)).toBe("[1234] README の誤字");
+		expect(nameOf(s)).toBe("README の誤字");
 	});
 
 	it("番号の無い投稿は絵文字と件名の間に空白を置く", async () => {
@@ -3268,29 +2627,29 @@ describe("件名の状態の絵文字", () => {
 				t.name === "完了" ? { ...t, emoji: null } : t,
 			),
 		});
-		const s = await setup({ d, hishaku: fakeHishaku() });
-		s.d.addThread("p1", "🤔[1234] README の誤字");
+		const s = await setup({ d });
+		s.d.addThread("p1", "🤔 README の誤字");
 		await s.intake.handle(say("p1", "README の誤字を直して", { first: true }));
 		const seat = s.seats.get("p1");
 		await s.intake.onSeatMessage(
 			done(seat?.dispatchId ?? null, "直しました\n状態: 完了"),
 		);
 		await expireLinger(s);
-		expect(nameOf(s)).toBe("[1234] README の誤字");
+		expect(nameOf(s)).toBe("README の誤字");
 	});
 
 	it("同じ件名なら名前を変えない", async () => {
-		const s = await emojiSetup({ hishaku: fakeHishaku() });
+		const s = await emojiSetup();
 		const seat = await openPost(s);
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "A か B か",
+				body: "A か B か\n状態: 決めてほしい",
 			}),
 		);
 		await leave(s, HOUR);
-		expect(nameOf(s)).toBe("🤔[1234] README の誤字");
+		expect(nameOf(s)).toBe("🤔 README の誤字");
 		const calls = renames(s);
 		await s.intake.onSeatMessage(
 			done(seat.dispatchId, "やはり聞きたい\n状態: 決めてほしい"),
@@ -3301,7 +2660,7 @@ describe("件名の状態の絵文字", () => {
 	});
 
 	it("名前の変更の制限に当たったら、待ってから最後に覚えた件名だけを付ける", async () => {
-		const s = await emojiSetup({ hishaku: fakeHishaku() });
+		const s = await emojiSetup();
 		const seat = await openPost(s);
 		const rename = vi.mocked(s.d.api.renameThread);
 		rename.mockImplementationOnce(async () =>
@@ -3309,30 +2668,26 @@ describe("件名の状態の絵文字", () => {
 		);
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "A か B か",
+				body: "A か B か\n状態: 決めてほしい",
 			}),
 		);
 		await leave(s, HOUR);
-		expect(nameOf(s)).toBe("[1234] README の誤字");
+		expect(nameOf(s)).toBe("README の誤字");
 		// タグは止めない
 		expect(s.d.tagsOf("p1")).toEqual(["tag-decide"]);
 		expect(s.delayed.map((t) => t.ms)).toEqual([300_000]);
 		// 待っている間は次の見回りでも呼ばない
 		await leave(s, 60_000);
-		expect(rename.mock.calls.map((c) => c[1])).toEqual([
-			"[1234] README の誤字",
-			"🤔[1234] README の誤字",
-		]);
+		expect(rename.mock.calls.map((c) => c[1])).toEqual(["🤔 README の誤字"]);
 		const reopened = await openSeatStore(s.stateDir);
-		expect(reopened.pendingTitleOf("p1")).toBe("🤔[1234] README の誤字");
+		expect(reopened.pendingTitleOf("p1")).toBe("🤔 README の誤字");
 		s.fireDelayed();
-		await vi.waitFor(() => expect(nameOf(s)).toBe("🤔[1234] README の誤字"));
+		await vi.waitFor(() => expect(nameOf(s)).toBe("🤔 README の誤字"));
 		expect(rename.mock.calls.map((c) => c[1])).toEqual([
-			"[1234] README の誤字",
-			"🤔[1234] README の誤字",
-			"🤔[1234] README の誤字",
+			"🤔 README の誤字",
+			"🤔 README の誤字",
 		]);
 		await vi.waitFor(() => expect(s.seats.pendingTitleOf("p1")).toBeNull());
 	});
@@ -3344,11 +2699,11 @@ describe("件名の状態の絵文字", () => {
 		d.channels.set(FORUM, { ...forum, availableTags: EMOJI_TAGS });
 		const stateDir = tempDir();
 		const store = await openSeatStore(stateDir);
-		await store.setPendingTitle("p1", "🎉[1234] README の誤字");
-		d.addThread("p1", "[1234] README の誤字");
+		await store.setPendingTitle("p1", "🎉 README の誤字");
+		d.addThread("p1", "README の誤字");
 		const s = await setup({ d, stateDir });
 		await s.intake.reconcile();
-		await vi.waitFor(() => expect(nameOf(s)).toBe("🎉[1234] README の誤字"));
+		await vi.waitFor(() => expect(nameOf(s)).toBe("🎉 README の誤字"));
 	});
 });
 
@@ -3393,8 +2748,7 @@ describe("chakai の親タスクの席", () => {
 		s.intake.onSeatMessage(done(s.seats.get("thread1")?.dispatchId, body));
 
 	it("投稿を立てて run を始め、最初の子を doing にして席に渡す", async () => {
-		const h = fakeHishaku();
-		const { s, r, c } = await begin({ hishaku: h });
+		const { s, r, c } = await begin();
 		expect(r).toEqual({ ok: true, value: { threadId: "thread1" } });
 		expect(s.d.posts[0]).toMatchObject({
 			name: "chakai 1 件目 設定を直す",
@@ -3409,7 +2763,6 @@ describe("chakai の親タスクの席", () => {
 				taskId: "p",
 				seat: "seat-thread1",
 				model: null,
-				hishakuNo: 1234,
 				ended: false,
 			},
 		]);
@@ -3422,7 +2775,6 @@ describe("chakai の親タスクの席", () => {
 		expect(start?.spec).toContain("repo: example/repo");
 		expect(start?.spec).toContain("件名: 読み込みを直す");
 		expect(start?.spec).toContain("ID: c1");
-		expect(h.opsOf("createSession")).toMatchObject([{ repo: "example/repo" }]);
 		expect(s.seats.chakaiOf("thread1")).toEqual({
 			parentId: "p",
 			runId: "run1",
@@ -3924,8 +3276,7 @@ describe("chakai の親タスクの席", () => {
 	});
 
 	it("親がもう一度 todo になって拾われたら、同じ投稿で前の会話を続けて新しい run を始める", async () => {
-		const h = fakeHishaku();
-		const { s, c, parent } = await begin({ hishaku: h });
+		const { s, c, parent } = await begin();
 		c.move("c1", "done");
 		await turnEnd(s);
 		c.move("c2", "done");
@@ -4324,9 +3675,9 @@ describe("Talking への席の知らせ", () => {
 		});
 		await s.intake.onSeatMessage(
 			seatMessage({
-				type: "question",
+				type: "worker_done",
 				dispatchId: seat.dispatchId,
-				body: "どのブランチに\npush しますか？",
+				body: "どのブランチに\npush しますか？\n状態: 決めてほしい",
 			}),
 		);
 		await vi.waitFor(() => expect(s.told).toHaveLength(2));

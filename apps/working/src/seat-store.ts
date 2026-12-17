@@ -6,36 +6,11 @@ import { PARTNER_IDS, type PartnerId } from "./lib/core.ts";
 /**
  * 席の状態。
  * - queued: 席の数が上限で、空くのを待っている
- * - working: 席の Claude が作業している
- * - asking: 席の Claude が ask で聞いて、答えを待っている
- * - waiting: 席の Claude がターンを終え、持ち主の返事を待っている。完了したあとしばらく残している席もここ（doneAt がある）
- * - sleeping: 決めてほしいまま時間がたったので Claude を止めた。worktree と会話は残っている
- * - lent: 会話を Manager に預けて Mac に貸している。投稿への書き込みは pending に溜め、Mac が返したら席に渡す
+ * - working: 席の agent が作業している
+ * - waiting: 席の agent がターンを終え、持ち主の返事を待っている。完了したあとしばらく残している席もここ（doneAt がある）
+ * - sleeping: 決めてほしいまま時間がたったので agent を止めた。worktree と会話は残っている
  */
-export type SeatStatus =
-	| "queued"
-	| "working"
-	| "asking"
-	| "waiting"
-	| "sleeping"
-	| "lent";
-
-/** Mac への貸し出し。 */
-export type Lend = {
-	number: number;
-	/** 受付が記録を預けて返した時刻。Manager が Mac の置いた時刻を知らせなければ、これを見せる。 */
-	savedAt: Date | null;
-	/** 返したときの世代。見回りの合間に Mac が借りて返しても、世代が進んでいれば戻ったと分かる。 */
-	generation: number | null;
-	/** Mac が借りているのを見た。 */
-	mac: boolean;
-	/** Mac に頼まれて渡した。引き継ぎで預けたのと違い、Mac はすぐに借りる。 */
-	requested: boolean;
-	/** この貸し出しで出した「取り戻す」のボタン付きのメッセージ。貸し出しが終わったらボタンを外す。 */
-	buttons: string[];
-	/** 取り戻す確認のボタン付きのメッセージ。確定かやめるで外す。 */
-	confirms: string[];
-};
+export type SeatStatus = "queued" | "working" | "waiting" | "sleeping";
 
 export type Seat = {
 	threadId: string;
@@ -47,12 +22,6 @@ export type Seat = {
 	dispatchId: string | null;
 	/** この席の Dispatch すべて。席から届いたメッセージを投稿に引き当てる。 */
 	dispatchIds: string[];
-	/** 答えを待っている ask のメッセージ。 */
-	questionId: string | null;
-	/** 最後に聞かれたこと。止めた席を起こすときに、何への答えかを伝える。 */
-	question: string | null;
-	/** ask のあとのターンの終わりは返事の無い終わり（escalation）として届くので、1 回だけ読み流す。 */
-	expectStop: boolean;
 	/** 決めてほしいになった時刻。止めるまでの時間を数える。 */
 	waitingSince: Date | null;
 	/**
@@ -75,19 +44,6 @@ export type Seat = {
 	model: string | null;
 	/** 作業中に頼まれたモデルの切り替え。手が止まったら切り替え、投稿に頼んだ人の名前で残す。 */
 	modelChange: { by: string } | null;
-	/** hishaku で借りているセッションの世代。借りていなければ null。席を閉じる・止めるときに記録を預けて返す。 */
-	lease: number | null;
-	/**
-	 * 前の会話のまま起こせたときに pending の代わりに渡す言葉。
-	 * pending はやりとりを読ませる依頼文で、Manager に届かず前の会話が無いときの代わりになる。
-	 */
-	continuation: string[] | null;
-	/** Mac への貸し出し。lent の間だけある。 */
-	lend: Lend | null;
-	/** Mac が返してほしいと頼んできた（その持ち主）。ターンの終わりを待って渡す。 */
-	releaseRequested: string | null;
-	/** 持ち主が Mac から取り戻した。次の起動で貸し出しを奪い、Mac が最後に置いた時刻を添えて知らせる。 */
-	takeback: { pushedAt: Date | null } | null;
 };
 
 /** 席を残したまま終えられる状態。 */
@@ -100,22 +56,22 @@ const dateSchema = v.pipe(
 	v.transform((ms) => (ms === null ? null : new Date(ms))),
 );
 
+/**
+ * 席の状態の記録。asking（席の質問待ち）と lent（Mac への貸し出し）は、hs で席を動かしていた頃の記録に残っている。
+ * 読むときに、asking は waiting に、lent は worktree の無い止めた席に読み替える。
+ */
 const seatSchema = v.object({
-	status: v.picklist([
-		"queued",
-		"working",
-		"asking",
-		"waiting",
-		"sleeping",
-		"lent",
-	]),
+	status: v.pipe(
+		v.picklist(["queued", "working", "asking", "waiting", "sleeping", "lent"]),
+		v.transform(
+			(s): SeatStatus =>
+				s === "asking" ? "waiting" : s === "lent" ? "sleeping" : s,
+		),
+	),
 	path: v.nullable(v.string()),
 	terminal: v.nullable(v.string()),
 	dispatch_id: v.nullable(v.string()),
 	dispatch_ids: v.array(v.string()),
-	question_id: v.nullable(v.string()),
-	question: v.nullable(v.string()),
-	expect_stop: v.boolean(),
 	waiting_since: dateSchema,
 	done_at: v.optional(dateSchema, null),
 	done_status: v.optional(v.nullable(v.picklist(["完了", "見張り中"])), null),
@@ -129,24 +85,6 @@ const seatSchema = v.object({
 	reaction: v.optional(v.nullable(v.string()), null),
 	model: v.optional(v.nullable(v.string()), null),
 	model_change: v.optional(v.nullable(v.object({ by: v.string() })), null),
-	lease: v.optional(v.nullable(v.number()), null),
-	continuation: v.optional(v.nullable(v.array(v.string())), null),
-	lend: v.optional(
-		v.nullable(
-			v.object({
-				number: v.number(),
-				saved_at: dateSchema,
-				generation: v.nullable(v.number()),
-				mac: v.boolean(),
-				requested: v.boolean(),
-				buttons: v.optional(v.array(v.string()), []),
-				confirms: v.optional(v.array(v.string()), []),
-			}),
-		),
-		null,
-	),
-	release_requested: v.optional(v.nullable(v.string()), null),
-	takeback: v.optional(v.nullable(v.object({ pushed_at: dateSchema })), null),
 });
 
 const fileSchema = v.object({
@@ -157,7 +95,6 @@ const fileSchema = v.object({
 		v.record(v.string(), v.object({ repo: v.string(), number: v.number() })),
 		{},
 	),
-	numbers: v.optional(v.record(v.string(), v.number()), {}),
 	chakai: v.optional(
 		v.record(
 			v.string(),
@@ -218,9 +155,6 @@ export type SeatStore = {
 	/** chakai の親タスクを受け持つ投稿。 */
 	chakaiThreadOf: (parentId: string) => string | null;
 	chakaiThreads: () => string[];
-	/** 投稿の hishaku の番号。席を閉じたあとも残し、同じ投稿でまた席を開くときに同じセッションを続ける。 */
-	numberOf: (threadId: string) => number | null;
-	setNumber: (threadId: string, number: number) => Promise<void>;
 	/**
 	 * 投稿にまだ付けられていない、付けたい件名。名前の変更の制限で待つ間も受付を作り直す間も残し、最後に覚えたものだけを付ける。
 	 * null で消す。dueAt があれば、その時刻までは付けない（投稿が放っておかれてから付ける）。
@@ -244,9 +178,6 @@ export const newSeat = (threadId: string, standup = false): Seat => ({
 	terminal: null,
 	dispatchId: null,
 	dispatchIds: [],
-	questionId: null,
-	question: null,
-	expectStop: false,
 	waitingSince: null,
 	doneAt: null,
 	doneStatus: null,
@@ -257,11 +188,6 @@ export const newSeat = (threadId: string, standup = false): Seat => ({
 	reaction: null,
 	model: null,
 	modelChange: null,
-	lease: null,
-	continuation: null,
-	lend: null,
-	releaseRequested: null,
-	takeback: null,
 });
 
 /**
@@ -275,7 +201,6 @@ export const openSeatStore = async (dir: string): Promise<SeatStore> => {
 	const partners = new Map<string, PartnerId>();
 	const models = new Map<string, string>();
 	const issues = new Map<string, IssueRef>();
-	const numbers = new Map<string, number>();
 	const chakai = new Map<string, ChakaiWork>();
 	const titles = new Map<string, string>();
 	const titlesDue = new Map<string, number>();
@@ -301,9 +226,6 @@ export const openSeatStore = async (dir: string): Promise<SeatStore> => {
 		for (const [id, i] of Object.entries(parsed.output.issues)) {
 			issues.set(id, i);
 		}
-		for (const [id, n] of Object.entries(parsed.output.numbers)) {
-			numbers.set(id, n);
-		}
 		for (const [id, c] of Object.entries(parsed.output.chakai)) {
 			chakai.set(id, {
 				parentId: c.parent_id,
@@ -328,9 +250,6 @@ export const openSeatStore = async (dir: string): Promise<SeatStore> => {
 				terminal: s.terminal,
 				dispatchId: s.dispatch_id,
 				dispatchIds: s.dispatch_ids,
-				questionId: s.question_id,
-				question: s.question,
-				expectStop: s.expect_stop,
 				waitingSince: s.waiting_since,
 				doneAt: s.done_at,
 				doneStatus: s.done_status,
@@ -346,21 +265,6 @@ export const openSeatStore = async (dir: string): Promise<SeatStore> => {
 				reaction: s.reaction,
 				model: s.model,
 				modelChange: s.model_change,
-				lease: s.lease,
-				continuation: s.continuation,
-				lend: s.lend
-					? {
-							number: s.lend.number,
-							savedAt: s.lend.saved_at,
-							generation: s.lend.generation,
-							mac: s.lend.mac,
-							requested: s.lend.requested,
-							buttons: s.lend.buttons,
-							confirms: s.lend.confirms,
-						}
-					: null,
-				releaseRequested: s.release_requested,
-				takeback: s.takeback ? { pushedAt: s.takeback.pushed_at } : null,
 			});
 		}
 	}
@@ -377,9 +281,6 @@ export const openSeatStore = async (dir: string): Promise<SeatStore> => {
 						terminal: s.terminal,
 						dispatch_id: s.dispatchId,
 						dispatch_ids: s.dispatchIds,
-						question_id: s.questionId,
-						question: s.question,
-						expect_stop: s.expectStop,
 						waiting_since: s.waitingSince?.getTime() ?? null,
 						done_at: s.doneAt?.getTime() ?? null,
 						done_status: s.doneStatus,
@@ -395,30 +296,12 @@ export const openSeatStore = async (dir: string): Promise<SeatStore> => {
 						reaction: s.reaction,
 						model: s.model,
 						model_change: s.modelChange,
-						lease: s.lease,
-						continuation: s.continuation,
-						lend: s.lend
-							? {
-									number: s.lend.number,
-									saved_at: s.lend.savedAt?.getTime() ?? null,
-									generation: s.lend.generation,
-									mac: s.lend.mac,
-									requested: s.lend.requested,
-									buttons: s.lend.buttons,
-									confirms: s.lend.confirms,
-								}
-							: null,
-						release_requested: s.releaseRequested,
-						takeback: s.takeback
-							? { pushed_at: s.takeback.pushedAt?.getTime() ?? null }
-							: null,
 					},
 				]),
 			),
 			partners: Object.fromEntries(partners),
 			models: Object.fromEntries(models),
 			issues: Object.fromEntries(issues),
-			numbers: Object.fromEntries(numbers),
 			chakai: Object.fromEntries(
 				[...chakai].map(([id, c]) => [
 					id,
@@ -493,12 +376,6 @@ export const openSeatStore = async (dir: string): Promise<SeatStore> => {
 		chakaiThreads: () => [...chakai.keys()],
 		chakaiThreadOf: (parentId) =>
 			[...chakai].find(([, c]) => c.parentId === parentId)?.[0] ?? null,
-		numberOf: (id) => numbers.get(id) ?? null,
-		setNumber: (id, number) => {
-			if (numbers.get(id) === number) return Promise.resolve();
-			numbers.set(id, number);
-			return flush();
-		},
 		pendingTitleOf: (id) => titles.get(id) ?? null,
 		setPendingTitle: (id, name, dueAt = null) => {
 			const due = name === null ? null : (dueAt?.getTime() ?? null);

@@ -12,15 +12,6 @@
       ],
     },
     {
-      // Working の image に入れる hs（hishaku の CLI）の版。Releases の tag は v を付ける
-      customType: 'regex',
-      managerFilePatterns: ['/^apps/working/Dockerfile$/'],
-      matchStrings: [
-        '# renovate: datasource=(?<datasource>github-releases) depName=(?<depName>\\S+)\\nARG HS_VERSION=(?<currentValue>\\S+)',
-      ],
-      extractVersionTemplate: '^v(?<version>.*)$',
-    },
-    {
       // 席の Claude の Langfuse plugin。tag を追い、取り込みに使うコミット SHA も一緒に上げる
       customType: 'regex',
       managerFilePatterns: ['/^apps/working/Dockerfile$/'],
