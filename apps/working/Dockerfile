@@ -1,4 +1,4 @@
-# Working のコンテナ。Working 受付と、受付が hs turn で走らせる席の Claude CLI・Codex CLI を同じコンテナで動かす。
+# Working のコンテナ。Working 受付と、受付が hs turn か Rex のペインで動かす席の Claude CLI・Codex CLI を同じコンテナで動かす。
 # ビルドコンテキストはリポジトリルート: docker build -f apps/working/Dockerfile .
 FROM node:26.14.0-slim AS build
 ENV PNPM_HOME=/pnpm
@@ -111,6 +111,27 @@ RUN arch="$(dpkg --print-architecture)" \
 	&& install -m 755 hs /usr/local/bin/hs \
 	&& cd / && rm -rf /tmp/hs
 
+# 席の agent を対話のまま動かすターミナルの Rex。SEAT_RUNNER=rex のとき、start.sh がサーバーを動かし、受付が席ごとのペインを開く。
+# 配布はコミットの下に置かれるので、版とコミットと sha256 をまとめて上げる（一覧は https://blob.superlogical.com/api/releases/rex/stable）。
+ARG REX_VERSION=1.0.1
+ARG REX_COMMIT=fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0
+ARG REX_SHA256_AMD64=5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac
+ARG REX_SHA256_ARM64=8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea
+RUN arch="$(dpkg --print-architecture)" \
+	&& case "$arch" in \
+		amd64) sha="$REX_SHA256_AMD64" ;; \
+		arm64) sha="$REX_SHA256_ARM64" ;; \
+		*) echo "unsupported arch: $arch" >&2; exit 1 ;; \
+	esac \
+	&& curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o /tmp/rex.tar.gz \
+		"https://blob.superlogical.com/download/rex/stable/${REX_COMMIT}/rex-linux-${arch}.tar.gz" \
+	&& echo "$sha  /tmp/rex.tar.gz" | sha256sum -c - \
+	&& tar -xzf /tmp/rex.tar.gz -C /usr/local/bin rex \
+	&& chmod 755 /usr/local/bin/rex \
+	&& rm -f /tmp/rex.tar.gz \
+	&& test "$(rex version | head -1)" = "rex ${REX_VERSION}"
+COPY apps/working/seat-launch.sh /usr/local/bin/seat-launch
+
 # 席の Claude と Codex の Bash の出力を縮める CLI。managed settings と requirements.toml の PreToolUse hook がコマンドを書き換えて通す。
 # hs と同じく、版ごとの sha256 を持たずその版の checksums.txt で確かめる。
 # renovate: datasource=github-releases depName=rtk-ai/rtk
@@ -169,7 +190,8 @@ RUN useradd -m -s /bin/bash worker
 USER worker
 WORKDIR /home/worker
 # named volume は空のときマウント先の所有者を引き継ぐ。先に worker 所有で作っておかないと root 所有になり書けない。
-RUN mkdir -p /home/worker/.claude /home/worker/.codex /home/worker/.config /home/worker/state /home/worker/work
+RUN mkdir -p /home/worker/.claude /home/worker/.codex /home/worker/.config /home/worker/state /home/worker/work \
+	/home/worker/.local/state/rex
 # TokenEconomizer が repo ごとに学んだことも、作り直しで消えないよう work の volume に置く。
 RUN ln -s /home/worker/work/.tokeneconomizer /home/worker/.tokeneconomizer
 

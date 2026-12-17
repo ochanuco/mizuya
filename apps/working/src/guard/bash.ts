@@ -56,6 +56,7 @@ type Reason = string | null;
 
 export const SECRET_READ = "秘密情報の読み出し";
 export const PROTECTED_TOUCH = "秘密情報や設定・許可の記録がある場所に触る";
+export const REX_CONTROL = "Rex のサーバーを動かす";
 
 const SECRET_VAR = /\$\{?[A-Za-z_]*(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY)/;
 const SECRET_FILES = [".credentials.json", ".git-credentials", "/environ"];
@@ -116,6 +117,8 @@ const secretCommand = (cmd: SimpleCommand): Reason => {
 	const name = basename(head);
 	const rest = cmd.args.slice(start + 1);
 	if (name === "printenv" || name === "compgen") return SECRET_READ;
+	// rex は同じ利用者のサーバーを、他の席のペインごと動かせる（入力を送る、許可の画面に答える、tailnet を開く）
+	if (name === "rex") return REX_CONTROL;
 	// コマンドを付けない `env` は環境変数をすべて見せる。`env FOO=1 node x` のような実行は通す
 	if (
 		name === "env" &&

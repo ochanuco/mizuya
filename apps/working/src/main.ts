@@ -45,6 +45,8 @@ import { createPersonaLoader } from "./persona.ts";
 import { readTypicalSleep } from "./persona-profile.ts";
 import { buildSeatPreamble } from "./prompts.ts";
 import { startRepoMapSync } from "./repo-map/sync.ts";
+import { createRexClient } from "./rex.ts";
+import { createRexEngine } from "./rex-engine.ts";
 import {
 	createDkronClient,
 	createSchedulerServer,
@@ -52,9 +54,11 @@ import {
 	type RunRequest,
 	startSchedulerSync,
 } from "./scheduler.ts";
+import type { SeatEngine } from "./seat-engine.ts";
 import { createSeatEventSender } from "./seat-events.ts";
 import { createSeatStatusServer } from "./seat-status.ts";
 import { openSeatStore } from "./seat-store.ts";
+import { createSeatWorktrees } from "./seat-worktree.ts";
 import { createHealthServer } from "./server.ts";
 import {
 	finishStandup,
@@ -215,30 +219,62 @@ const trustSeat = (dir: string) =>
 	trustWorkspace(claudeConfigPathOf(process.env), dir);
 // hs は prepare と push の間の状態を XDG_CACHE_HOME に残す。受付を作り直しても続きを預けられるよう state の volume に置く
 const hsCacheDir = join(cfg.stateDir, "cache");
-const engine = createTurnEngine({
-	hsBin: cfg.hishaku?.bin ?? "hs",
-	exec: spawnExec,
-	seatEnv: seatEnv(process.env, {
-		stateDir: cfg.stateDir,
-		seatsDir: cfg.seatsDir,
-	}),
-	claudeEnv: claudeSeatEnv(process.env),
-	hishakuEnv: cfg.hishaku
-		? {
-				HISHAKU_URL: cfg.hishaku.url,
-				HISHAKU_ACCESS_CLIENT_ID: cfg.hishaku.clientId,
-				HISHAKU_ACCESS_CLIENT_SECRET: cfg.hishaku.clientSecret,
-				HISHAKU_HOLDER: cfg.hishaku.holder,
-				CODEX_HOME: cfg.codexHome,
-				XDG_CACHE_HOME: hsCacheDir,
-			}
-		: {},
-	seatsRepo: cfg.seatsRepo,
+const seatAgentEnv = seatEnv(process.env, {
+	stateDir: cfg.stateDir,
 	seatsDir: cfg.seatsDir,
-	specDir: join(cfg.stateDir, "specs"),
-	trust: trustSeat,
-	logger,
 });
+const engine: SeatEngine & { close: () => Promise<void> } =
+	cfg.seatRunner === "rex"
+		? createRexEngine({
+				rex: createRexClient({
+					bin: cfg.rexBin,
+					exec: spawnExec,
+					// rex の CLI はサーバーの socket を HOME から探す。受付の秘密は渡さない
+					env: {
+						HOME: process.env.HOME ?? "",
+						PATH: process.env.PATH ?? "",
+					},
+					cwd: cfg.workDir,
+				}),
+				worktrees: createSeatWorktrees({
+					exec: spawnExec,
+					env: seatAgentEnv,
+					seatsRepo: cfg.seatsRepo,
+					seatsDir: cfg.seatsDir,
+				}),
+				seatEnv: seatAgentEnv,
+				claudeEnv: claudeSeatEnv(process.env),
+				stateDir: cfg.stateDir,
+				launcher: cfg.seatLauncher,
+				claudeBin: cfg.claudeBin,
+				codexBin: "codex",
+				claudeConfigDir:
+					process.env.CLAUDE_CONFIG_DIR ?? `${process.env.HOME ?? ""}/.claude`,
+				codexHome: cfg.codexHome,
+				trust: trustSeat,
+				logger,
+			})
+		: createTurnEngine({
+				hsBin: cfg.hishaku?.bin ?? "hs",
+				exec: spawnExec,
+				seatEnv: seatAgentEnv,
+				claudeEnv: claudeSeatEnv(process.env),
+				hishakuEnv: cfg.hishaku
+					? {
+							HISHAKU_URL: cfg.hishaku.url,
+							HISHAKU_ACCESS_CLIENT_ID: cfg.hishaku.clientId,
+							HISHAKU_ACCESS_CLIENT_SECRET: cfg.hishaku.clientSecret,
+							HISHAKU_HOLDER: cfg.hishaku.holder,
+							CODEX_HOME: cfg.codexHome,
+							XDG_CACHE_HOME: hsCacheDir,
+						}
+					: {},
+				seatsRepo: cfg.seatsRepo,
+				seatsDir: cfg.seatsDir,
+				specDir: join(cfg.stateDir, "specs"),
+				trust: trustSeat,
+				logger,
+			});
 const hishaku = cfg.hishaku
 	? createHishaku({
 			...cfg.hishaku,

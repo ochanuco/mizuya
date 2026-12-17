@@ -92,6 +92,8 @@ export const guardRunFromEnv = (
 				`${home}/.ssh`,
 				`${home}/.gitconfig`,
 				`${home}/.git-credentials`,
+				// Rex のサーバーの socket と記録。席から他の席のペインや Rex のサーバーを動かせないように
+				`${home}/.local/state/rex`,
 				stateDir,
 				"/etc/claude-code",
 				"/etc/codex",

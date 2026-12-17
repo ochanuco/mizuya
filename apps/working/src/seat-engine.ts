@@ -12,7 +12,10 @@ export type SeatEngineError =
 /** 席から受付に届くメッセージ。 */
 export type SeatMessage = {
 	id: string;
-	/** question（hs ask）、status（hs status）、worker_done（返事のあるターンの終わり）、escalation（返事の無いターンの終わり）。 */
+	/**
+	 * question（hs ask）、status（hs status か、続きを渡すために途中で切ったターンの返事）、worker_done（返事のあるターンの終わり）、
+	 * escalation（返事の無いターンの終わり）、permission（席の agent がペインで許可を求めて止まったまま。body は何の許可か）。
+	 */
 	type: string;
 	/** 送り手の席の handle。 */
 	from: string;
@@ -116,6 +119,11 @@ export type SeatEngine = {
 	liveTerminals: () => Promise<Result<Set<string>, SeatEngineError>>;
 	/** 席の置き場所にある worktree と、その中の端末。 */
 	residue: () => Promise<Result<SeatResidue, SeatEngineError>>;
+	/** permission で止まった席に答える。許可を求めて止まる席を持つエンジンだけが持つ。 */
+	answerPermission?: (input: {
+		terminal: string;
+		allow: boolean;
+	}) => Promise<Result<void, SeatEngineError>>;
 	/** 届いたメッセージを待って受け取る。届かないまま timeoutMs たてば空で返す。 */
 	waitMessages: (
 		timeoutMs: number,
