@@ -219,18 +219,15 @@ export const seatSpec = (preamble: string, task: string) =>
 
 ${task}`;
 
-const NUMBER_PREFIX = /^\[(\d{4})\]\s*/;
-
 export type ThreadTitle = {
 	emoji: string | null;
-	number: number | null;
-	/** 絵文字と番号を外した元の件名。 */
+	/** 絵文字を外した元の件名。 */
 	base: string;
 };
 
 /**
- * 件名の頭から状態の絵文字と hishaku の番号を外す。人が件名を書き換えても壊さないよう、
- * emojis に挙げた絵文字（重なっていればすべて）と `[4 桁]` だけを外し、ほかの文字には触らない。
+ * 件名の頭から状態の絵文字を外す。人が件名を書き換えても壊さないよう、
+ * emojis に挙げた絵文字（重なっていればすべて）だけを外し、ほかの文字には触らない。
  */
 export const parseTitle = (
 	name: string,
@@ -252,24 +249,15 @@ export const parseTitle = (
 			.replace(/^\uFE0F/, "")
 			.trimStart();
 	}
-	const m = NUMBER_PREFIX.exec(rest);
-	return {
-		emoji,
-		number: m ? Number(m[1]) : null,
-		base: m ? rest.slice(m[0].length) : rest,
-	};
+	return { emoji, base: rest };
 };
 
 /**
- * 件名を `<絵文字>[<番号>] <件名>` に組む。番号が無ければ `<絵文字> <件名>`。
- * 絵文字と番号は要約の 40 字の枠の外に置き、Discord の件名の上限を超える分は件名の側で切る。
+ * 件名を `<絵文字> <件名>` に組む。
+ * 絵文字は要約の 40 字の枠の外に置き、Discord の件名の上限を超える分は件名の側で切る。
  */
-export const composeTitle = (
-	emoji: string | null,
-	number: number | null,
-	base: string,
-) => {
-	const head = `${emoji ?? ""}${number !== null ? `[${number}] ` : emoji !== null ? " " : ""}`;
+export const composeTitle = (emoji: string | null, base: string) => {
+	const head = emoji !== null ? `${emoji} ` : "";
 	const whole = `${head}${base}`.trimEnd();
 	if (whole.length <= THREAD_NAME_LIMIT) return whole;
 	// サロゲートペアを割らないよう、文字ごとに詰める
@@ -281,46 +269,17 @@ export const composeTitle = (
 	return `${head}${cut}…`;
 };
 
-/** 投稿の件名の頭に hishaku の番号を付ける。頭の状態の絵文字は残し、前に付けた番号は付け直す。 */
-export const numberedTitle = (
-	number: number,
-	name: string,
-	emojis: readonly string[] = [],
-) => {
-	const t = parseTitle(name, emojis);
-	return composeTitle(t.emoji, number, t.base);
-};
-
-/** 件名から状態の絵文字と番号を外す。記憶と活動ログには元の件名を残す。 */
-export const unnumberedTitle = (name: string, emojis: readonly string[] = []) =>
+/** 件名から状態の絵文字を外す。記憶と活動ログには元の件名を残す。 */
+export const titleBase = (name: string, emojis: readonly string[] = []) =>
 	parseTitle(name, emojis).base;
 
-/** 席の最初の spec に足す。席は Mac に引き継ぐとき、この番号を申し送りに書く。 */
-export const numberNote = (number: number) =>
-	`この投稿の hishaku の番号: ${number}（Mac に引き継ぐときは、申し送りの雛形の「hishaku の番号」の行に書く）`;
-
-/** 引き継ぎの返事の最後に付ける。Mac でこの 1 行を打てば、席の会話の続きが開く。 */
-export const handoffOpenLine = (number: number) => `\`hs open ${number}\``;
-
-/** 席がセッションを借りている間に、他の機械に取られた。 */
-export const LEASE_STOLEN_TEXT =
-	"この投稿の会話は別の機械で開かれました。ここで進めた分は枝として残してあります。";
-
-/** 引き継ぎで記録を預けられなかった。 */
-export const HANDOFF_UNSAVED_NOTE =
-	"（会話の記録を預けられなかったので、Mac では申し送り issue から始めます）";
-
 /** 持ち主の頼みで席を起動し直したときに渡す。 */
-export const restartNote = (question: string | null) =>
-	question === null
-		? "持ち主の頼みで、この席の Claude を起動し直した（MCP の設定を変えたあとなど）。前の会話の続きから進める。"
-		: `持ち主の頼みで、この席の Claude を起動し直した（MCP の設定を変えたあとなど）。前に ask で聞いた「${question}」は取り下げてあるので、答えが要るなら聞き直して、前の会話の続きから進める。`;
+export const RESTART_NOTE =
+	"持ち主の頼みで、この席の agent を起動し直した（MCP の設定を変えたあとなど）。前の会話の続きから進める。";
 
-/** 止めていた席を起こすときに足す。前の質問の答えは待っていない。 */
-export const wakeNote = (question: string | null) =>
-	question === null
-		? "しばらく止めていた席を起こした。以下は投稿への持ち主の返事。"
-		: `しばらく止めていた席を起こした。前に ask で聞いた「${question}」は取り下げてあるので、以下の持ち主の返事を答えとして続ける。`;
+/** 止めていた席を起こすときに足す。 */
+export const WAKE_NOTE =
+	"しばらく止めていた席を起こした。以下は投稿への持ち主の返事。";
 
 export const STANDUP_TITLE_LIMIT = 60;
 

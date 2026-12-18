@@ -35,7 +35,6 @@ import { dismissedText, isDismissButton } from "./dismiss.ts";
 import { seatNameOf } from "./guard/env.ts";
 import type { Ledger, Pending } from "./guard/ledger.ts";
 import type { Operation } from "./guard/operation.ts";
-import type { Hishaku, SessionMeta } from "./hishaku.ts";
 import type { WorkRequest } from "./inbox.ts";
 import {
 	CLOSE_ISSUE_BUTTON,
@@ -46,23 +45,6 @@ import {
 	issueRefText,
 } from "./issue-close.ts";
 import { createKeyedQueue } from "./keyed-queue.ts";
-import {
-	backFromMacText,
-	CONFIRM_BUTTONS,
-	heldText,
-	type LendPress,
-	lendPressOf,
-	lentText,
-	MAC_RETURNED_TEXT,
-	MAC_RETURNED_WITH_HELD_TEXT,
-	macResumedText,
-	RETURNED_NOTE,
-	TAKEBACK_BUTTON,
-	TAKEBACK_CANCELLED_TEXT,
-	takebackConfirmText,
-	takebackNote,
-	takenBackText,
-} from "./lend.ts";
 import { PARTNER_IDS, type PartnerId } from "./lib/core.ts";
 import { err, ok, type Result } from "./lib/result.ts";
 import type { Logger } from "./logger.ts";
@@ -87,24 +69,19 @@ import {
 	fallbackTitle,
 	forumPostBody,
 	forumStarterPrompt,
-	HANDOFF_UNSAVED_NOTE,
-	handoffOpenLine,
 	historyPrompt,
 	issuePostBody,
 	issuePrompt,
 	issueThreadName,
-	LEASE_STOLEN_TEXT,
 	messageLink,
-	numberedTitle,
-	numberNote,
 	type PickedIssue,
 	parseTitle,
+	RESTART_NOTE,
 	replyPrompt,
 	requestPrompt,
-	restartNote,
 	seatSpec,
-	unnumberedTitle,
-	wakeNote,
+	titleBase,
+	WAKE_NOTE,
 	workPostBody,
 	workPrompt,
 } from "./prompts.ts";
@@ -112,9 +89,7 @@ import type {
 	SeatAgent,
 	SeatEngine,
 	SeatEngineError,
-	SeatHow,
 	SeatMessage,
-	SeatPrepare,
 } from "./seat-engine.ts";
 import type { SeatEventKind, TellTalking } from "./seat-events.ts";
 import {
@@ -141,10 +116,6 @@ import {
 } from "./seat-store.ts";
 import type { RunKind } from "./standup-timer.ts";
 import { buttonMessage } from "./system.ts";
-import {
-	type FindWorkBranches,
-	recordWorkBranchQuietly,
-} from "./work-branch.ts";
 import {
 	replaceStatusTag,
 	takeStatus,
@@ -178,7 +149,7 @@ export type SeatPartner = {
 
 export type IntakeDeps = {
 	/**
-	 * 席が返事（完了か質問）を書いた後に呼ぶ。席は作業中に記憶の見張りを足したり止めたりするので、
+	 * 席が返事を書いた後に呼ぶ。席は作業中に記憶の見張りを足したり止めたりするので、
 	 * スケジューラのジョブをその場で合わせ、返事と Dkron の表示がずれないようにする。
 	 */
 	seatReplied?: () => void;
@@ -189,13 +160,6 @@ export type IntakeDeps = {
 	/** mizuya の bot のユーザー。メンションされたら Yukarin 宛てとみなす。 */
 	systemUserId: string;
 	engine: SeatEngine;
-	/**
-	 * 席の agent のセッションを預ける hishaku。あれば投稿ごとに番号を取り、席の会話を Manager に預けて同じ番号で続ける。
-	 * 無いか Manager に届かなければ、席は手元の会話だけで動く。
-	 */
-	hishaku?: Hishaku | null;
-	/** 席の worktree の clone から作業ブランチを探す。あれば会話を預けて返す前に hishaku の meta に書く。 */
-	findWorkBranches?: FindWorkBranches | null;
 	/** 席の clone が出した PR に、席の人格の actor label を付ける。 */
 	labelSeatPulls?: LabelSeatPulls | null;
 	seats: SeatStore;
@@ -287,8 +251,6 @@ const CHAKAI_RUN_FAILED_TEXT =
 	"chakai の台帳に作業の始まりを記録できなかったので、席を立てませんでした。chakai の親タスクを review にしてあります。";
 const RESTARTED_TEXT =
 	"受付を作り直したので、作業が途中で止まりました。返事をくれれば、そこから続けます。";
-const STANDUP_NO_ASK =
-	"朝会と見回りでは持ち主に聞けない。聞きたいことは決めてほしいことに入れて、JSON で返す。";
 
 /** 朝会と見回りの席は、席の ID の頭で見分ける。受付が作り直されても分かる。 */
 const runKindOf = (seat: Seat): RunKind =>
@@ -337,7 +299,7 @@ export const isCloseRequest = (content: string) =>
 			.replace(/[。!！]+$/, ""),
 	);
 
-const ALIVE = new Set(["working", "asking", "waiting"]);
+const ALIVE = new Set(["working", "waiting"]);
 
 export type Intake = {
 	/** 受け付けた仕事が終わるまで待つ Promise を返す。HTTP は待たずに 202 を返す。 */
@@ -346,7 +308,7 @@ export type Intake = {
 	press: (envelope: ButtonPressEvent) => Promise<void>;
 	/** `/ai` の依頼で投稿を立てるか、投稿の席のモデルを変える。 */
 	command: (envelope: CommandEvent) => Promise<void>;
-	/** 席から届いたメッセージ（質問、完了の報告、止まった知らせ）を投稿に運ぶ。 */
+	/** 席から届いたメッセージ（返事、途中経過、止まった知らせ、許可待ち）を投稿に運ぶ。 */
 	onSeatMessage: (msg: SeatMessage) => Promise<void>;
 	/** 朝会か見回りの席を作る。見張りの席は持ち主のパートナーが受け持つ。席の名前にする ID を返す。 */
 	startStandup: (
@@ -382,10 +344,6 @@ export type Intake = {
 	reconcile: () => Promise<void>;
 	/** 作業中の席の数。gateway が自分のパートナーの数を bot のステータスに出す。 */
 	summary: () => SeatSummary;
-	/** 席が借りている hishaku のセッションの貸し出しを延ばす。Mac が返してほしいと頼んでいれば、ターンの終わりに渡す。 */
-	renewLeases: () => Promise<void>;
-	/** Mac に貸している投稿の meta を読み、Mac が借りた・返したことを投稿に書く。返していれば席を起こす。 */
-	watchLends: () => Promise<void>;
 };
 
 export type WorkStartError = {
@@ -746,11 +704,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		dueAt: Date | null = null,
 	) => {
 		const t = parseTitle(name, await statusEmojis());
-		const want = composeTitle(
-			emoji,
-			t.number ?? deps.seats.numberOf(threadId),
-			t.base,
-		);
+		const want = composeTitle(emoji, t.base);
 		await deps.seats.setPendingTitle(threadId, want, dueAt);
 		await applyTitle(threadId, name);
 	};
@@ -794,136 +748,15 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		log.info("seat model changed", { thread_id: threadId, from, to });
 	};
 
-	/** 投稿の件名。頭の hishaku の番号は外す。 */
+	/** 投稿の件名。頭の状態の絵文字は外す。 */
 	const titleOf = async (threadId: string): Promise<string | null> => {
 		const ch = await deps.discord.getChannel(threadId);
 		return ch.ok && ch.value.name !== null
-			? unnumberedTitle(ch.value.name, await statusEmojis())
+			? titleBase(ch.value.name, await statusEmojis())
 			: null;
 	};
 
-	/**
-	 * 投稿の hishaku の番号を取り、件名の頭に付ける。番号はスレッドの ID を post_id にして払い出すので、投稿を立てた後に取る。
-	 * Manager に届かなければ番号なしで進め、席は手元の会話だけで動く。
-	 */
-	const ensureNumber = async (
-		threadId: string,
-		repo: string | null,
-	): Promise<number | null> => {
-		const hishaku = deps.hishaku;
-		if (!hishaku) return null;
-		const known = deps.seats.numberOf(threadId);
-		if (known !== null) return known;
-		const ch = await deps.discord.getChannel(threadId);
-		const name = (ch.ok ? ch.value.name : null) ?? "";
-		const created = await hishaku.createSession({
-			postId: threadId,
-			agent: agentOf(partnerOf(threadId)),
-			title: unnumberedTitle(name, await statusEmojis()) || threadId,
-			repo,
-			branch: null,
-		});
-		if (!created.ok) {
-			log.warn("hishaku session unavailable; seat runs without it", {
-				thread_id: threadId,
-				reason: created.error.reason,
-			});
-			return null;
-		}
-		const { number } = created.value;
-		await deps.seats.setNumber(threadId, number);
-		if (ch.ok && name !== "") {
-			// 先に覚えた付けたい件名（状態の絵文字）があれば、それに番号を足す
-			const emojis = await statusEmojis();
-			const named = numberedTitle(
-				number,
-				deps.seats.pendingTitleOf(threadId) ?? name,
-				emojis,
-			);
-			await deps.seats.setPendingTitle(
-				threadId,
-				named,
-				deps.seats.titleDueOf(threadId),
-			);
-			await applyTitle(threadId, name);
-		}
-		log.info("hishaku session numbered", { thread_id: threadId, number });
-		return number;
-	};
-
-	/**
-	 * 席を起こす前に hishaku のセッションを借りる。持ち主が自分（前の受付が返さずに落ちた）なら取り直す。
-	 * takeover なら持ち主が Mac から取り戻すと決めたので、初めから奪う。
-	 */
-	const prepareSession = async (
-		number: number,
-		cwd: string,
-		takeover: boolean,
-	) => {
-		const hishaku = deps.hishaku;
-		if (!hishaku) return null;
-		if (takeover) return hishaku.prepare({ number, cwd, takeover: true });
-		const r = await hishaku.prepare({ number, cwd });
-		if (
-			!r.ok &&
-			r.error.type === "LeaseHeld" &&
-			r.error.holder === hishaku.holder
-		) {
-			return hishaku.prepare({ number, cwd, takeover: true });
-		}
-		return r;
-	};
-
-	/**
-	 * 止めた席の会話を Manager に預け、貸し出しを返す。agent が止まってから呼ぶ。
-	 * 預けて返せたら true。席が借りていなければ false。
-	 */
-	const releaseSession = async (
-		seat: Seat,
-	): Promise<{ seat: Seat; released: boolean }> => {
-		const hishaku = deps.hishaku;
-		const number = deps.seats.numberOf(seat.threadId);
-		if (!hishaku || seat.lease === null || number === null || !seat.path) {
-			return { seat, released: false };
-		}
-		if (deps.findWorkBranches) {
-			await recordWorkBranchQuietly({
-				hishaku,
-				number,
-				dir: seat.path,
-				find: deps.findWorkBranches,
-				log,
-				threadId: seat.threadId,
-			});
-		}
-		const r = await hishaku.push({
-			number,
-			generation: seat.lease,
-			cwd: seat.path,
-			release: true,
-		});
-		const next = { ...seat, lease: null };
-		if (r.ok) {
-			log.info("hishaku session released", {
-				thread_id: seat.threadId,
-				number,
-			});
-			return { seat: next, released: true };
-		}
-		if (r.error.type === "LeaseStolen") {
-			log.warn("hishaku lease was taken", { thread_id: seat.threadId, number });
-			if (!seat.standup) await sendTo(seat.threadId, LEASE_STOLEN_TEXT);
-		} else {
-			log.warn("hishaku push failed", {
-				thread_id: seat.threadId,
-				number,
-				reason: r.error.reason,
-			});
-		}
-		return { seat: next, released: false };
-	};
-
-	/** mizuya の bot で投稿に書く。貸し出しの知らせはシステムの介入なので担当の bot では書かない。 */
+	/** mizuya の bot で投稿に書く。許可を求める知らせはシステムの介入なので担当の bot では書かない。 */
 	const postSystem = async (
 		threadId: string,
 		content: string,
@@ -937,105 +770,13 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			buttons,
 		);
 		if (!sent.ok) {
-			log.warn("lend post failed", {
+			log.warn("system post failed", {
 				thread_id: threadId,
 				error: sent.error.type,
 			});
 		}
 		return sent;
 	};
-	/** ボタン付きで書いたメッセージを貸し出しに残す。受付が作り直されても、貸し出しが終わったら外せる。 */
-	const rememberButtons = async (
-		threadId: string,
-		key: "buttons" | "confirms",
-		sent: Awaited<ReturnType<typeof postSystem>>,
-	) => {
-		// ボタンは分けて送った最後の 1 件に付く
-		const id = sent.ok ? sent.value.messageIds.at(-1) : undefined;
-		const seat = seats.get(threadId);
-		if (id === undefined || seat?.lend == null) return;
-		await seats.set({
-			...seat,
-			lend: { ...seat.lend, [key]: [...seat.lend[key], id] },
-		});
-	};
-	const postTakeback = async (threadId: string, content: string) =>
-		rememberButtons(
-			threadId,
-			"buttons",
-			await postSystem(threadId, content, [TAKEBACK_BUTTON]),
-		);
-
-	/** 貸し出しで出したメッセージからボタンを外す。本文は残す。外せなくても流れは止めない。 */
-	const clearButtons = async (threadId: string, ids: readonly string[]) => {
-		for (const id of ids) {
-			const current = await deps.system.getMessage(threadId, id);
-			const edited = current.ok
-				? await deps.system.editMessage(threadId, id, current.value.content)
-				: current;
-			if (!edited.ok) {
-				log.warn("lend button removal failed", {
-					thread_id: threadId,
-					message_id: id,
-					error: edited.error.type,
-				});
-			}
-		}
-	};
-	const clearLendButtons = (seat: Seat, except?: string) =>
-		seat.lend
-			? clearButtons(
-					seat.threadId,
-					[...seat.lend.buttons, ...seat.lend.confirms].filter(
-						(id) => id !== except,
-					),
-				)
-			: Promise.resolve();
-
-	/**
-	 * 会話を Manager に預けて Mac に貸している席。agent は止めてあり、worktree は消してある。
-	 * 投稿への書き込みは pending に溜める。
-	 */
-	const lentSeat = (
-		seat: Seat,
-		number: number,
-		generation: number | null,
-		requested = false,
-	): Seat => ({
-		...seat,
-		status: "lent",
-		path: null,
-		terminal: null,
-		dispatchId: null,
-		questionId: null,
-		expectStop: false,
-		waitingSince: null,
-		doneAt: null,
-		doneStatus: null,
-		pending: [],
-		queuedAt: null,
-		lease: null,
-		continuation: null,
-		releaseRequested: null,
-		takeback: null,
-		lend: {
-			number,
-			savedAt: now(),
-			generation,
-			mac: false,
-			requested,
-			buttons: [],
-			confirms: [],
-		},
-	});
-
-	/** 他の機械（Mac）が今の貸し出しを持っている。期限が切れていれば持っていないとみなす。 */
-	const macHolds = (meta: SessionMeta) =>
-		meta.holder !== null &&
-		meta.holder !== deps.hishaku?.holder &&
-		meta.leaseExpiresAt !== null &&
-		meta.leaseExpiresAt.getTime() > now().getTime();
-
 	const parentIdOf = async (channelId: string): Promise<string | null> => {
 		const cached = parentOf.get(channelId);
 		if (cached !== undefined) return cached;
@@ -1268,47 +1009,6 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		const partner = partnerOf(threadId);
 		const agent = agentOf(partner);
 		const model = deps.seats.modelOf(threadId);
-		const number = seat.standup ? null : deps.seats.numberOf(threadId);
-		const noted = number === null ? text : `${numberNote(number)}\n\n${text}`;
-		let lease: number | null = null;
-		const fallback: SeatHow = seat.path ? "resume" : "start";
-		const prepare: SeatPrepare | undefined =
-			number === null || !deps.hishaku
-				? undefined
-				: async (cwd) => {
-						const r = await prepareSession(number, cwd, seat.takeback !== null);
-						if (r === null) return ok({ how: fallback });
-						if (!r.ok) {
-							if (r.error.type === "LeaseHeld") {
-								return err({ holder: r.error.holder });
-							}
-							log.warn("hishaku prepare failed; seat runs without it", {
-								thread_id: threadId,
-								number,
-								reason: r.error.reason,
-							});
-							return ok({ how: fallback });
-						}
-						lease = r.value.generation;
-						const held = { number, generation: r.value.generation };
-						// 正本が無いのに worktree の会話が残っている席は、新しい ID で始めずに手元の会話を続ける
-						if (!r.value.resume && seat.path) {
-							return ok({ how: fallback, lease: held });
-						}
-						const how: SeatHow = {
-							sessionId: r.value.sessionId,
-							resume: r.value.resume,
-						};
-						// 前の会話が続くなら、やりとりを読ませる依頼文の代わりに新しい言葉だけを渡す
-						if (r.value.resume && seat.continuation && !seat.path) {
-							return ok({
-								how,
-								lease: held,
-								spec: `${numberNote(number)}\n\n${seat.continuation.join("\n\n---\n\n")}`,
-							});
-						}
-						return ok({ how, lease: held });
-					};
 		const r = seat.path
 			? await deps.engine.resumeSeat({
 					path: seat.path,
@@ -1316,15 +1016,13 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 					spec: text,
 					agent,
 					model,
-					prepare,
 				})
 			: await deps.engine.startSeat({
 					name: seatNameOf(threadId),
 					title,
-					spec: seatSpec(await speaker(partner).preamble(), noted),
+					spec: seatSpec(await speaker(partner).preamble(), text),
 					agent,
 					model,
-					prepare,
 				});
 		if (!r.ok && r.error.type === "SeatWorktreeMissing" && !seat.standup) {
 			// 前の会話は worktree ごと失われたので、席を忘れてやりとりを読ませた新しい席で始める。
@@ -1338,36 +1036,9 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 					reaction: seat.reaction,
 					model: seat.model,
 					modelChange: seat.modelChange,
-					continuation: seat.pending,
 				},
 				await historyText(threadId),
 			);
-			return;
-		}
-		// 借りるのは番号のある投稿の席だけなので、借りられなかったのは Mac が開いているとき
-		if (!r.ok && r.error.type === "SeatLeaseHeld" && number !== null) {
-			log.warn("hishaku session held elsewhere", {
-				thread_id: threadId,
-				holder: r.error.reason,
-			});
-			// 書かれたことは溜めて、Mac が返したら渡す。worktree の会話は残し、戻ったらそのまま起こす
-			await seats.set({
-				...lentSeat(seat, number, null),
-				path: seat.path,
-				pending: seat.continuation ?? seat.pending,
-				lend: {
-					number,
-					savedAt: null,
-					generation: null,
-					mac: true,
-					requested: false,
-					buttons: [],
-					confirms: [],
-				},
-			});
-			await postTakeback(threadId, heldText(number));
-			await setStatus(threadId, "引き継ぎ");
-			dequeue();
 			return;
 		}
 		if (!r.ok) {
@@ -1400,9 +1071,6 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			terminal: r.value.terminal,
 			dispatchId: r.value.dispatchId,
 			dispatchIds: [...seat.dispatchIds, r.value.dispatchId],
-			questionId: null,
-			question: null,
-			expectStop: false,
 			waitingSince: null,
 			doneAt: null,
 			doneStatus: null,
@@ -1410,16 +1078,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			queuedAt: null,
 			model,
 			modelChange: null,
-			lease,
-			continuation: null,
-			lend: null,
-			releaseRequested: null,
-			takeback: null,
 		});
-		if (seat.takeback && lease !== null && !seat.standup) {
-			await postSystem(threadId, takenBackText(lease));
-			await sendTo(threadId, backFromMacText(seat.takeback.pushedAt));
-		}
 		// 作業中に頼まれた切り替えは、起こし直したこの起動で効いた
 		if (seat.modelChange && model !== null && model !== seat.model) {
 			await announceModel(threadId, seat.modelChange.by, seat.model, model);
@@ -1434,13 +1093,8 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		if (!seat.standup) await setStatus(threadId, "作業中");
 	};
 
-	/** 席を作るか、上限なら順番待ちにする。repo は分かれば hishaku の番号の meta に残す。 */
-	const openSeat = async (
-		seat: Seat,
-		text: string,
-		repo: string | null = null,
-	) => {
-		if (!seat.standup) await ensureNumber(seat.threadId, repo);
+	/** 席を作るか、上限なら順番待ちにする。 */
+	const openSeat = async (seat: Seat, text: string) => {
 		const reaction =
 			seat.request && !seat.standup
 				? await react(
@@ -1545,12 +1199,8 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		await endChakaiRun(threadId);
 	};
 
-	/**
-	 * 席の Claude を止め、会話を hishaku に預けてから worktree を消して対応を忘れる。
-	 * 預けて貸し出しを返せたら true。
-	 */
-	const closeSeat = async (seat: Seat): Promise<boolean> => {
-		await clearLendButtons(seat);
+	/** 席の agent を止め、worktree を消して対応を忘れる。 */
+	const closeSeat = async (seat: Seat): Promise<void> => {
 		// worktree を消すと clone から作業ブランチを辿れなくなる
 		await labelPulls(seat);
 		const stopped = await deps.engine.stopSeat(seat);
@@ -1560,7 +1210,6 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 				reason: stopped.error.reason,
 			});
 		}
-		const { released } = await releaseSession(seat);
 		if (seat.path) {
 			const removed = await deps.engine.removeWorktree(seat.path);
 			if (!removed.ok) {
@@ -1574,11 +1223,10 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		await seats.delete(seat.threadId);
 		log.info("seat closed", { thread_id: seat.threadId });
 		dequeue();
-		return released;
 	};
 
 	/** 残していた席を閉じる。閉じて終わりが決まったので、ここで件名を終えたときの状態の絵文字にする。 */
-	const closeDone = async (seat: Seat): Promise<boolean> => {
+	const closeDone = async (seat: Seat): Promise<void> => {
 		if (seat.doneStatus !== null) {
 			const thread = await deps.discord.getChannel(seat.threadId);
 			if (thread.ok && thread.value.name !== null) {
@@ -1628,15 +1276,9 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		return { text: body, body: withNote(body, got.note), files: got.files };
 	};
 
-	const toWaiting = (
-		seat: Seat,
-		ask: { id: string; text: string } | null,
-	): Seat => ({
+	const toWaiting = (seat: Seat): Seat => ({
 		...seat,
-		status: ask ? "asking" : "waiting",
-		questionId: ask?.id ?? null,
-		question: ask?.text ?? seat.question,
-		expectStop: ask !== null,
+		status: "waiting",
 		waitingSince: now(),
 		doneAt: null,
 		doneStatus: null,
@@ -1652,15 +1294,10 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		const stored = seats.get(threadId);
 		if (stored === null) {
 			// 席が無い（完了したあと、朝会の投稿、作れなかった）ときは、やりとりを読ませて新しい席を作る
-			// 前の会話を hishaku から続けられれば、やりとりの代わりにこの言葉だけを渡す
 			const prompt = await historyText(threadId);
 			const note = granted ? `\n\n${approvedNote(granted)}` : "";
 			await openSeat(
-				{
-					...newSeat(threadId),
-					request: from,
-					continuation: [`${text}${note}`],
-				},
+				{ ...newSeat(threadId), request: from },
 				`${prompt}${note}`,
 			);
 			return;
@@ -1689,13 +1326,12 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 				await seats.set({
 					...seat,
 					pending: [...seat.pending, text],
-					continuation: seat.continuation && [...seat.continuation, text],
 				});
 				return;
 			case "sleeping": {
 				const woke = {
 					...seat,
-					pending: [`${wakeNote(seat.question)}\n\n${text}`],
+					pending: [`${WAKE_NOTE}\n\n${text}`],
 				};
 				await makeRoom(threadId);
 				if (alive().length >= deps.seatLimit) {
@@ -1705,38 +1341,6 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 					return;
 				}
 				await launch(woke);
-				return;
-			}
-			case "asking":
-				if (seat.questionId) {
-					const r = await deps.engine.reply({
-						messageId: seat.questionId,
-						body: text,
-					});
-					if (r.ok) {
-						await seats.set({
-							...seat,
-							status: "working",
-							questionId: null,
-							waitingSince: null,
-						});
-						resumed();
-						await setStatus(threadId, "作業中");
-						return;
-					}
-					log.warn("seat reply failed; sending instead", {
-						thread_id: threadId,
-						reason: r.error.reason,
-					});
-				}
-				break;
-			case "lent": {
-				// Mac が返すまで席に渡さない
-				await seats.set({ ...seat, pending: [...seat.pending, text] });
-				await postTakeback(
-					threadId,
-					heldText(seat.lend?.number ?? deps.seats.numberOf(threadId) ?? 0),
-				);
 				return;
 			}
 			case "working":
@@ -1765,7 +1369,6 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			dispatchIds: seat.dispatchIds.includes(sent.value.dispatchId)
 				? seat.dispatchIds
 				: [...seat.dispatchIds, sent.value.dispatchId],
-			questionId: null,
 			waitingSince: null,
 			doneAt: null,
 			doneStatus: null,
@@ -1811,14 +1414,11 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 				});
 				return;
 			}
-			const released = await releaseSession(seat);
 			// 前の会話は残っているので、次の返事で選ばれたモデルのまま起こす
 			next = {
-				...released.seat,
+				...seat,
 				status: "sleeping",
 				terminal: null,
-				questionId: null,
-				expectStop: false,
 				model: to,
 				modelChange: null,
 			};
@@ -1826,24 +1426,6 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		await seats.set(next);
 		await announceModel(threadId, seat.modelChange.by, seat.model, to);
 		if (next.status === "sleeping") dequeue();
-	};
-
-	const onQuestion = async (seat: Seat, msg: SeatMessage) => {
-		const threadId = seat.threadId;
-		if (seat.standup) {
-			await deps.engine.reply({ messageId: msg.id, body: STANDUP_NO_ASK });
-			return;
-		}
-		expireGrant(threadId);
-		const blocked = uniquePending(deps.ledger.takePending(threadId));
-		const reply = await seatReply(seat, msg.body);
-		await postWithApproval(threadId, reply.body, blocked, reply.files, true);
-		await seats.set(toWaiting(seat, { id: msg.id, text: reply.body }));
-		tell(threadId, { event: "asking" }, reply.body);
-		await setStatus(threadId, "決めてほしい");
-		await applyModelChange(threadId);
-		log.info("seat asked", { thread_id: threadId, blocked: blocked.length });
-		await lendIfRequested(threadId);
 	};
 
 	/**
@@ -2044,10 +1626,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		const base = chakaiProgressTitle(t.base, count);
 		if (base === null) return;
 		// タスクを渡した席は動いているので、手が止まった状態の絵文字は付けず、待たせていた件名も捨てる
-		await deps.seats.setPendingTitle(
-			threadId,
-			composeTitle(null, t.number ?? deps.seats.numberOf(threadId), base),
-		);
+		await deps.seats.setPendingTitle(threadId, composeTitle(null, base));
 		await applyTitle(threadId, ch.value.name);
 	};
 
@@ -2114,10 +1693,9 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 				return;
 			}
 			await deps.seats.setChakai(threadId, step.work);
-			// モデルの切り替えと Mac への貸し出しは手が止まった席にだけ効くので、次を渡す前に手を止めた形にする
-			await seats.set({ ...toWaiting(seat, null), expectStop: false });
+			// モデルの切り替えは手が止まった席にだけ効くので、次を渡す前に手を止めた形にする
+			await seats.set(toWaiting(seat));
 			await applyModelChange(threadId);
-			await lendIfRequested(threadId);
 			if (step.post !== null) {
 				await sendTo(threadId, step.post.text);
 				await showChakaiProgress(threadId, step.work.count, step.post.line);
@@ -2145,7 +1723,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			if (step.type === "pause" && step.note !== null) {
 				await sendTo(threadId, step.note);
 			}
-			await seats.set({ ...toWaiting(seat, null), expectStop: false });
+			await seats.set(toWaiting(seat));
 			tell(
 				threadId,
 				{ event: msg.outcome === "failed" ? "failed" : "asking" },
@@ -2157,7 +1735,6 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 				thread_id: threadId,
 				blocked: blocked.length,
 			});
-			await lendIfRequested(threadId);
 			return;
 		}
 		if (taken.status === "引き継ぎ") {
@@ -2169,8 +1746,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		const linger = !seats.all().some((s) => s.status === "queued");
 		if (linger) {
 			await seats.set({
-				...toWaiting(seat, null),
-				expectStop: false,
+				...toWaiting(seat),
 				doneAt: now(),
 				doneStatus:
 					taken.status === "完了" || taken.status === "見張り中"
@@ -2206,7 +1782,6 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 				thread_id: threadId,
 				status: taken.status,
 			});
-			await lendIfRequested(threadId);
 			return;
 		}
 		await closeSeat(seat);
@@ -2228,19 +1803,9 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		gist: string,
 	) => {
 		const threadId = seat.threadId;
-		const number = deps.seats.numberOf(threadId);
 		const title = (await titleOf(threadId)) ?? "仕事フォーラムの投稿";
-		const leased = seat.lease !== null;
-		const released = await closeSeat(seat);
-		const lent = released && number !== null;
-		// Mac が開いて返すまでを見張れるよう、投稿の席を貸し出し中として残す
-		if (lent) await seats.set(lentSeat(seat, number, seat.lease));
-		const lead = lent
-			? `${reply.body}\n\n${handoffOpenLine(number)}`
-			: leased
-				? `${reply.body}\n\n${HANDOFF_UNSAVED_NOTE}`
-				: reply.body;
-		await postWithApproval(threadId, lead, [], reply.files);
+		await closeSeat(seat);
+		await postWithApproval(threadId, reply.body, [], reply.files);
 		await setStatus(threadId, "引き継ぎ", seat);
 		tell(threadId, { event: "done", status: "引き継ぎ" }, gist, title);
 		await deps.remember(
@@ -2252,234 +1817,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		if (seat.modelChange && chosen !== null && chosen !== seat.model) {
 			await announceModel(threadId, seat.modelChange.by, seat.model, chosen);
 		}
-		log.info("seat done", {
-			thread_id: threadId,
-			status: "引き継ぎ",
-			lent: lent ? number : null,
-		});
-	};
-
-	/**
-	 * Mac に返してほしいと頼まれた席を、手が止まったところで渡す。会話を預けて貸し出しを返し、席を閉じる。
-	 * 預けられなければ止めた席として残し、次の返事で起こす。
-	 */
-	const lendToMac = async (seat: Seat) => {
-		const threadId = seat.threadId;
-		const number = deps.seats.numberOf(threadId);
-		if (number === null || seat.standup) return;
-		const generation = seat.lease;
-		if (seat.status !== "sleeping") {
-			const stopped = await deps.engine.stopSeat(seat);
-			if (!stopped.ok) {
-				log.error("seat lend stop failed", {
-					thread_id: threadId,
-					reason: stopped.error.reason,
-				});
-				return;
-			}
-		}
-		const released = await releaseSession(seat);
-		if (generation !== null && !released.released) {
-			await seats.set({
-				...released.seat,
-				status: "sleeping",
-				terminal: null,
-				questionId: null,
-				expectStop: false,
-				releaseRequested: null,
-			});
-			dequeue();
-			return;
-		}
-		if (seat.path) {
-			const removed = await deps.engine.removeWorktree(seat.path);
-			if (!removed.ok) {
-				log.error("seat worktree remove failed", {
-					thread_id: threadId,
-					reason: removed.error.reason,
-				});
-			}
-		}
-		await seats.set(lentSeat(released.seat, number, generation, true));
-		dequeue();
-		await postTakeback(threadId, lentText(number));
-		await setStatus(threadId, "引き継ぎ");
-		log.info("seat lent to mac", {
-			thread_id: threadId,
-			number,
-			requested_by: seat.releaseRequested,
-		});
-	};
-
-	/** ターンの終わりに、Mac に頼まれていれば渡す。 */
-	const lendIfRequested = async (threadId: string) => {
-		const seat = seats.get(threadId);
-		if (seat?.releaseRequested == null) return;
-		if (seat.status === "working" || seat.status === "queued") return;
-		await lendToMac(seat);
-	};
-
-	/**
-	 * Mac から投稿の会話が戻った（takeback なら持ち主が取り戻した）。溜めた書き込みがあれば席に渡して起こす。
-	 * 何も溜まっていなければ席を忘れ、次の書き込みで前の会話のまま続ける。
-	 */
-	const returnFromMac = async (
-		seat: Seat,
-		takeback: { pushedAt: Date | null } | null,
-	) => {
-		const threadId = seat.threadId;
-		const held = seat.pending;
-		await clearLendButtons(seat);
-		if (takeback === null && held.length === 0) {
-			await seats.delete(threadId);
-			await postSystem(threadId, MAC_RETURNED_TEXT);
-			await setStatus(threadId, "決めてほしい", { ...seat, lend: null });
-			log.info("mac returned", { thread_id: threadId });
-			return;
-		}
-		if (takeback === null)
-			await postSystem(threadId, MAC_RETURNED_WITH_HELD_TEXT);
-		const words = [
-			takeback ? takebackNote(takeback.pushedAt) : RETURNED_NOTE,
-			...held,
-		];
-		const back: Seat = {
-			...seat,
-			lend: null,
-			releaseRequested: null,
-			takeback,
-			pending: [],
-			continuation: null,
-		};
-		log.info(takeback ? "seat taken back" : "mac returned", {
-			thread_id: threadId,
-			held: held.length,
-		});
-		if (back.path) {
-			// Mac が借りていると分かって起こせなかった席は worktree が残っているので、そのまま起こす
-			const woke: Seat = {
-				...back,
-				status: "sleeping",
-				pending: [words.join("\n\n---\n\n")],
-			};
-			await makeRoom(threadId);
-			if (alive().length >= deps.seatLimit) {
-				await seats.set({ ...woke, status: "queued", queuedAt: now() });
-				await show(threadId, "受付");
-				await sendTo(threadId, QUEUED_TEXT);
-				return;
-			}
-			await launch(woke);
-			return;
-		}
-		await openSeat(
-			{ ...back, status: "queued", continuation: words },
-			await historyText(threadId),
-		);
-	};
-
-	/** 貸し出し中の投稿の meta を読み、Mac が借りた・返したかを見る。 */
-	const watchLend = async (threadId: string) => {
-		const hishaku = deps.hishaku;
-		const seat = seats.get(threadId);
-		if (!hishaku || seat?.status !== "lent" || seat.lend === null) return;
-		const meta = await hishaku.meta(seat.lend.number);
-		if (!meta.ok) {
-			log.warn("hishaku meta failed", {
-				thread_id: threadId,
-				number: seat.lend.number,
-				reason: meta.error.reason,
-			});
-			return;
-		}
-		if (macHolds(meta.value)) {
-			if (seat.lend.mac) return;
-			await seats.set({ ...seat, lend: { ...seat.lend, mac: true } });
-			await postSystem(threadId, macResumedText(now()));
-			return;
-		}
-		// 見回りの合間に借りて返していても、世代が進んでいれば戻ったと分かる
-		const returned =
-			seat.lend.mac ||
-			(seat.lend.generation !== null &&
-				meta.value.generation > seat.lend.generation);
-		if (returned) await returnFromMac(seat, null);
-	};
-
-	/** 取り戻すのボタン。確かめてから、Mac の貸し出しを奪って席を前の会話のまま起こす。 */
-	const lendPressed = async (
-		threadId: string,
-		p: ButtonPressEvent["payload"],
-		press: LendPress,
-	) => {
-		const seat = seats.get(threadId);
-		const settleConfirm = async (note: string | null) => {
-			const current = await deps.system.getMessage(threadId, p.message_id);
-			const edited = current.ok
-				? await deps.system.editMessage(
-						threadId,
-						p.message_id,
-						note === null
-							? current.value.content
-							: `${current.value.content}\n\n${note}`,
-					)
-				: current;
-			if (!edited.ok) {
-				log.warn("takeback confirm settle failed", {
-					thread_id: threadId,
-					error: edited.error.type,
-				});
-			}
-		};
-		if (!deps.hishaku || seat?.status !== "lent" || seat.lend === null) {
-			log.info("stale lend button ignored", {
-				thread_id: threadId,
-				message_id: p.message_id,
-			});
-			if (press !== "takeback") await settleConfirm(null);
-			return;
-		}
-		// 押された確認は settleConfirm が外すので、残りのボタンから除く
-		const rest: Seat = {
-			...seat,
-			lend: {
-				...seat.lend,
-				confirms: seat.lend.confirms.filter((id) => id !== p.message_id),
-			},
-		};
-		if (press === "cancel") {
-			await settleConfirm(TAKEBACK_CANCELLED_TEXT);
-			// 貸し出しは続くので「取り戻す」は残し、確認だけをすべて外す
-			await clearButtons(
-				threadId,
-				seat.lend.confirms.filter((id) => id !== p.message_id),
-			);
-			await seats.set({ ...seat, lend: { ...seat.lend, confirms: [] } });
-			return;
-		}
-		const meta = await deps.hishaku.meta(seat.lend.number);
-		if (meta.ok && !macHolds(meta.value)) {
-			// Mac はもう返している。奪わずに戻す
-			if (press === "confirm") await settleConfirm(null);
-			await returnFromMac(rest, null);
-			return;
-		}
-		const pushedAt =
-			(meta.ok ? meta.value.pushedAt : null) ?? seat.lend.savedAt;
-		if (press === "takeback") {
-			await rememberButtons(
-				threadId,
-				"confirms",
-				await postSystem(
-					threadId,
-					takebackConfirmText(seat.lend.number, pushedAt),
-					CONFIRM_BUTTONS,
-				),
-			);
-			return;
-		}
-		await settleConfirm(null);
-		await returnFromMac(rest, { pushedAt });
+		log.info("seat done", { thread_id: threadId, status: "引き継ぎ" });
 	};
 
 	/** Dispatch を付けずに送られたメッセージは、送り手の端末か Dispatch から席を引く。 */
@@ -2560,12 +1898,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 	/** 持ち主の頼みで席の Claude を止め、同じ会話のまま起こし直す。MCP の設定を変えたあとなどに使う。 */
 	const restart = async (threadId: string): Promise<boolean> => {
 		const seat = seats.get(threadId);
-		if (
-			seat === null ||
-			seat.path === null ||
-			seat.status === "queued" ||
-			seat.status === "lent"
-		)
+		if (seat === null || seat.path === null || seat.status === "queued")
 			return false;
 		if (seat.status !== "sleeping") {
 			const stopped = await deps.engine.stopSeat(seat);
@@ -2578,17 +1911,12 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 				return true;
 			}
 		}
-		const asked = seat.status === "asking" ? seat.question : null;
-		// 起こし直す前に会話を預けて返す。借りたままだと、同じ番号を借り直せない
-		const released = await releaseSession(seat);
 		await sendTo(threadId, RESTARTING_TEXT);
 		await launch({
-			...released.seat,
+			...seat,
 			status: "sleeping",
 			terminal: null,
-			questionId: null,
-			expectStop: false,
-			pending: [restartNote(asked)],
+			pending: [RESTART_NOTE],
 		});
 		log.info("seat restarted", { thread_id: threadId });
 		return true;
@@ -2597,10 +1925,6 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 	const onEscalation = async (seat: Seat, msg: SeatMessage) => {
 		const threadId = seat.threadId;
 		if (msg.dispatchId !== seat.dispatchId) return;
-		if (msg.stopReason !== null && seat.expectStop) {
-			await seats.set({ ...seat, expectStop: false });
-			return;
-		}
 		if (msg.stopReason !== null && seat.status !== "working") return;
 		expireGrant(threadId);
 		const blocked = uniquePending(deps.ledger.takePending(threadId));
@@ -2611,7 +1935,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		}
 		void labelPulls(seat);
 		await postWithApproval(threadId, STOPPED_TEXT, blocked, [], true);
-		await seats.set(toWaiting(seat, null));
+		await seats.set(toWaiting(seat));
 		tell(
 			threadId,
 			{ event: "asking" },
@@ -2626,7 +1950,6 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			stop_reason: msg.stopReason,
 			blocked: blocked.length,
 		});
-		await lendIfRequested(threadId);
 	};
 
 	const startFromRequest = async (p: Payload, partner: PartnerId) => {
@@ -2792,11 +2115,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		});
 		await queue.run(threadId, async () => {
 			if (seats.get(threadId) !== null) return;
-			await openSeat(
-				newSeat(threadId),
-				issuePrompt({ now: now(), issue }),
-				issue.repo,
-			);
+			await openSeat(newSeat(threadId), issuePrompt({ now: now(), issue }));
 		});
 		return ok({ threadId });
 	};
@@ -2966,12 +2285,10 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 				result = retry("前の run を閉じられない");
 				return;
 			}
-			const number = await ensureNumber(id, repo);
 			const run = await chakai.startRun(partner, {
 				taskId: parent.id,
 				seat: seatNameOf(id),
 				model: deps.seats.modelOf(id),
-				hishakuNo: number,
 			});
 			if (!run.ok) {
 				await runFailed(run.error.reason);
@@ -3009,14 +2326,12 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			if (seat !== null) {
 				await pass(seat, prompt, CHAKAI_SUBJECT);
 			} else if (reused !== null) {
-				// 前の会話を hishaku から続けられれば、やりとりの代わりに依頼文だけを渡す
 				await openSeat(
-					{ ...newSeat(id), continuation: [prompt] },
+					newSeat(id),
 					`${await historyText(id)}\n\n---\n\n${prompt}`,
-					repo,
 				);
 			} else {
-				await openSeat(newSeat(id), prompt, repo);
+				await openSeat(newSeat(id), prompt);
 			}
 			const opened = seats.get(id);
 			// 起こせなかった席は消えるか、止めた席に戻る。知らせは launch が投稿に書いている
@@ -3363,11 +2678,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 
 	const sleep = async (threadId: string) => {
 		const seat = seats.get(threadId);
-		if (
-			seat === null ||
-			(seat.status !== "asking" && seat.status !== "waiting")
-		)
-			return;
+		if (seat === null || seat.status !== "waiting") return;
 		const stopped = await deps.engine.stopSeat(seat);
 		if (!stopped.ok) {
 			log.error("seat sleep failed", {
@@ -3376,13 +2687,10 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			});
 			return;
 		}
-		const released = await releaseSession(seat);
 		await seats.set({
-			...released.seat,
+			...seat,
 			status: "sleeping",
 			terminal: null,
-			questionId: null,
-			expectStop: false,
 		});
 		log.info("seat sleeping", { thread_id: threadId });
 		dequeue();
@@ -3411,10 +2719,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 		const seat = seats.get(threadId);
 		if (seat === null || seat.standup) return false;
 		const lingering = seat.doneAt !== null && seat.status === "waiting";
-		const idle =
-			seat.status === "waiting" ||
-			seat.status === "asking" ||
-			seat.status === "sleeping";
+		const idle = seat.status === "waiting" || seat.status === "sleeping";
 		if (!lingering && !idle) return false;
 		const bot = botOf(threadId);
 		if (seat.request && seat.reaction) {
@@ -3485,13 +2790,11 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			const answer = approvalAnswerOf(p.custom_id);
 			const dismissing = isDismissButton(p.custom_id);
 			const closingIssue = isCloseIssueButton(p.custom_id);
-			const lendPress = lendPressOf(p.custom_id);
 			const permission = permissionPressOf(p.custom_id);
 			if (
 				answer === null &&
 				!dismissing &&
 				!closingIssue &&
-				lendPress === null &&
 				permission === null
 			)
 				return;
@@ -3506,10 +2809,6 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			const threadId = p.channel_id;
 			if (closingIssue) {
 				await queue.run(threadId, () => closeIssuePressed(threadId, p));
-				return;
-			}
-			if (lendPress !== null) {
-				await queue.run(threadId, () => lendPressed(threadId, p, lendPress));
 				return;
 			}
 			if (permission !== null) {
@@ -3572,16 +2871,13 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			}
 			await queue.run(seat.threadId, async () => {
 				const current = seats.get(seat.threadId);
-				// Mac に貸している間に、止めた席の古い Dispatch から届いたもの
-				if (current === null || current.status === "lent") return;
-				if (msg.type === "question") await onQuestion(current, msg);
-				else if (msg.type === "worker_done") await onDone(current, msg);
+				if (current === null) return;
+				if (msg.type === "worker_done") await onDone(current, msg);
 				else if (msg.type === "escalation") await onEscalation(current, msg);
 				else if (msg.type === "status") await onStatus(current, msg);
 				else if (msg.type === "permission") await onPermission(current, msg);
 			});
-			if (msg.type === "question" || msg.type === "worker_done")
-				deps.seatReplied?.();
+			if (msg.type === "worker_done") deps.seatReplied?.();
 		},
 		startFromIssue,
 		startFromWork,
@@ -3600,7 +2896,7 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 				.all()
 				.filter(
 					(s) =>
-						(s.status === "asking" || s.status === "waiting") &&
+						s.status === "waiting" &&
 						!s.standup &&
 						s.doneAt === null &&
 						s.waitingSince !== null &&
@@ -3673,14 +2969,10 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 					closed.add(seat.path);
 					continue;
 				}
-				// agent は止まっているので、手元に残った会話を預けて貸し出しを返す
-				const released = await releaseSession(seat);
 				await seats.set({
-					...released.seat,
+					...seat,
 					status: "sleeping",
 					terminal: null,
-					questionId: null,
-					expectStop: false,
 				});
 				if (seat.status === "working") {
 					await sendTo(seat.threadId, RESTARTED_TEXT);
@@ -3705,13 +2997,6 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			for (const seat of seats.all()) syncTyping(seat.threadId, seat);
 			dequeue();
 		},
-		watchLends: async () => {
-			if (!deps.hishaku) return;
-			const lent = seats.all().filter((s) => s.status === "lent");
-			await Promise.all(
-				lent.map((s) => queue.run(s.threadId, () => watchLend(s.threadId))),
-			);
-		},
 		summary: () => {
 			const working = seats
 				.all()
@@ -3721,53 +3006,6 @@ export const createIntake = (deps: IntakeDeps): Intake => {
 			) as Record<PartnerId, number>;
 			for (const s of working) partners[partnerOf(s.threadId)] += 1;
 			return { working: working.length, partners };
-		},
-		renewLeases: async () => {
-			const hishaku = deps.hishaku;
-			if (!hishaku) return;
-			const leased = seats
-				.all()
-				.filter((s) => s.lease !== null && ALIVE.has(s.status));
-			await Promise.all(
-				leased.map((s) =>
-					queue.run(s.threadId, async () => {
-						const seat = seats.get(s.threadId);
-						const number = deps.seats.numberOf(s.threadId);
-						if (seat?.lease == null || number === null) return;
-						const r = await hishaku.renew({ number, generation: seat.lease });
-						if (r.ok) {
-							const by = r.value.releaseRequestedBy;
-							if (by === null || by === hishaku.holder || seat.standup) return;
-							if (seat.releaseRequested !== by) {
-								log.info("mac asked for the session", {
-									thread_id: seat.threadId,
-									number,
-									holder: by,
-								});
-								await seats.set({ ...seat, releaseRequested: by });
-							}
-							// 作業中ならターンの終わりに渡す
-							await lendIfRequested(seat.threadId);
-							return;
-						}
-						if (r.error.type === "HishakuFailed") {
-							// 次の回で延ばせれば貸し出しは切れない
-							log.warn("hishaku renew failed", {
-								thread_id: seat.threadId,
-								number,
-								reason: r.error.reason,
-							});
-							return;
-						}
-						log.warn("hishaku lease was taken", {
-							thread_id: seat.threadId,
-							number,
-						});
-						await seats.set({ ...seat, lease: null });
-						if (!seat.standup) await sendTo(seat.threadId, LEASE_STOLEN_TEXT);
-					}),
-				),
-			);
 		},
 	};
 };

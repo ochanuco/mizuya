@@ -1,39 +1,38 @@
 # apps/working
 
-Working（仕事）を受け持つコンテナ。Claude CLI、Codex CLI、hishaku の CLI `hs`、Working 受付を 1 つの Linux コンテナで動かす。仕事フォーラムの投稿 1 件に席（worktree と、そこで `hs turn` が 1 ターンずつ回す CLI agent）を 1 つ付け、Yukarin の人格の Claude CLI か、Akarin の人格の Codex CLI で作業させる（[Akarin の席](docs/seats.md#akarin-の席)）。受付は agent の中身には触れず、Discord と `hs turn` の間で言葉を運ぶ。
+Working（仕事）を受け持つコンテナ。Claude CLI、Codex CLI、Rex のサーバー、Working 受付を 1 つの Linux コンテナで動かす。仕事フォーラムの投稿 1 件に席（worktree と、そこで Rex のペインで対話のまま動く CLI agent）を 1 つ付け、Yukarin の人格の Claude CLI か、Akarin の人格の Codex CLI で作業させる（[Akarin の席](docs/seats.md#akarin-の席)）。受付は agent の中身には触れず、Discord と席のペインの間で言葉を運ぶ。
 
 記憶と人格の正本は yunomi（`ochanuco/yunomi`）にある。Working は yunomi の Worker の記憶の口（`/v1/partners/:partnerId/working/memory`）と席の出来事の口（`/v1/partners/:partnerId/working/events`）を HTTP で使い、人格は人格の口（`/v1/partners/:partnerId/working/persona`）から読み、使えないときは image の build で yunomi の `partners/` から取り込んだ版を使う（[人格](#人格)）。
 
 ## 中身
 
-| ファイル                        | 役割                                                                                                                                                                                                                                     |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Dockerfile`                    | Debian に Claude CLI、Codex CLI（`CODEX_VERSION` で固定）、hishaku の CLI `hs`（`HS_VERSION` で固定）、`gh`、mise と依存のビルドに要る OS のパッケージを入れる。人格の元ファイル、引き継ぎの指示、取り消せない操作を止める hook も入れる |
-| `mise/config.toml`              | 席の既定の道具（node、pnpm、uv、jq）。`/etc/mise/config.toml` に置く                                                                                                                                                                     |
-| `persona.sh`                    | image に入れた人格の元ファイル `~/persona/<パートナー>`（引数、既定は `yukarin`）の `identity/*.md`・`profile.yaml`・`examples.yaml` を連結し、人格の口が使えないときの人格として標準出力に出す                                          |
-| `compose.example.yaml`          | 常駐させるときの compose の雛形                                                                                                                                                                                                          |
-| `src/`                          | Working 受付（`@mizuya/working`）。mizuya の bot で Gateway から仕事チャンネルを読み、Worker の受け箱からボタンを受け、Discord REST と `hs turn` の席で作業する                                                                          |
-| `src/memory-cli/`               | 記憶の道具 `yunomi-memory`。Worker の Working の記憶の口を読み書きする。node の組み込みだけで書き、`/opt/yunomi-memory/` に置いて node で直接動かす                                                                                      |
-| `mac-state/`                    | Mac から Orca の席の状態を送るスクリプトと launchd の plist の雛形（[mac-state/README.md](mac-state/README.md)）                                                                                                                         |
-| `src/guard/`                    | Claude CLI の PreToolUse hook。道具を使う前に、聞かずに実行してよいかを決める。node の組み込みだけで書き、`/opt/mizuya-guard/` に置いて node で直接動かす                                                                                |
-| `src/repo-map/`                 | 受付が chabatake の `repo-map.yaml` を取って `STATE_DIR` に写しを置く処理と、席の Claude の SessionStart hook。hook は node の組み込みだけで書き、`/opt/mizuya-repo-map/` に置いて node で直接動かす                                     |
-| `guard/managed-settings.json`   | hook を登録する Claude CLI の managed settings。`/etc/claude-code/` に置く                                                                                                                                                               |
-| `guard/codex-requirements.toml` | 同じ hook を登録する Codex CLI の managed な要件。`/etc/codex/requirements.toml` に置く                                                                                                                                                  |
-| `guard/CLAUDE.md`               | rtk が縮めた出力の読み方を席の Claude に伝える managed の CLAUDE.md。`/etc/claude-code/` に置く                                                                                                                                          |
-| `start.sh`                      | コンテナの entrypoint。席の元の git リポジトリ（`init-seats-repo.sh`）と、TokenEconomizer・Langfuse の plugin を用意してから受付を動かす。受付が終われば、コンテナも終わる                                                               |
-| `docs/`                         | 受付の動きの詳細（[受付](docs/intake.md)、[席](docs/seats.md)、[席の状態と知らせ](docs/status.md)、[朝会・見張り・見回り](docs/scheduled.md)、[GitHub と chakai](docs/github.md)、[環境変数](docs/env.md)）                              |
-
-`hs` は GitHub Releases（`ochanuco/hishaku`）の `hs_linux_<arch>.tar.gz` を使い、同じ版の `checksums.txt` で確かめてから `/usr/local/bin/hs` に置く。版は Dockerfile の `HS_VERSION` の 1 か所にあり、Renovate が Releases に追従して上げる。
+| ファイル                        | 役割                                                                                                                                                                                                                      |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Dockerfile`                    | Debian に Claude CLI、Codex CLI（`CODEX_VERSION` で固定）、Rex（`REX_VERSION` で固定）、`gh`、mise と依存のビルドに要る OS のパッケージを入れる。人格の元ファイル、引き継ぎの指示、取り消せない操作を止める hook も入れる |
+| `mise/config.toml`              | 席の既定の道具（node、pnpm、uv、jq）。`/etc/mise/config.toml` に置く                                                                                                                                                      |
+| `persona.sh`                    | image に入れた人格の元ファイル `~/persona/<パートナー>`（引数、既定は `yukarin`）の `identity/*.md`・`profile.yaml`・`examples.yaml` を連結し、人格の口が使えないときの人格として標準出力に出す                           |
+| `compose.example.yaml`          | 常駐させるときの compose の雛形                                                                                                                                                                                           |
+| `src/`                          | Working 受付（`@mizuya/working`）。mizuya の bot で Gateway から仕事チャンネルを読み、Worker の受け箱からボタンを受け、Discord REST と Rex のペインの席で作業する                                                         |
+| `src/memory-cli/`               | 記憶の道具 `yunomi-memory`。Worker の Working の記憶の口を読み書きする。node の組み込みだけで書き、`/opt/yunomi-memory/` に置いて node で直接動かす                                                                       |
+| `mac-state/`                    | Mac から Orca の席の状態を送るスクリプトと launchd の plist の雛形（[mac-state/README.md](mac-state/README.md)）                                                                                                          |
+| `src/guard/`                    | Claude CLI の PreToolUse hook。道具を使う前に、聞かずに実行してよいかを決める。node の組み込みだけで書き、`/opt/mizuya-guard/` に置いて node で直接動かす                                                                 |
+| `src/repo-map/`                 | 受付が chabatake の `repo-map.yaml` を取って `STATE_DIR` に写しを置く処理と、席の Claude の SessionStart hook。hook は node の組み込みだけで書き、`/opt/mizuya-repo-map/` に置いて node で直接動かす                      |
+| `guard/managed-settings.json`   | hook を登録する Claude CLI の managed settings。`/etc/claude-code/` に置く                                                                                                                                                |
+| `guard/codex-requirements.toml` | 同じ hook を登録する Codex CLI の managed な要件。`/etc/codex/requirements.toml` に置く                                                                                                                                   |
+| `guard/CLAUDE.md`               | rtk が縮めた出力の読み方を席の Claude に伝える managed の CLAUDE.md。`/etc/claude-code/` に置く                                                                                                                           |
+| `start.sh`                      | コンテナの entrypoint。席の元の git リポジトリ（`init-seats-repo.sh`）と、TokenEconomizer・Langfuse の plugin を用意し、Rex のサーバーを起こしてから受付を動かす。受付が終われば、コンテナも終わる                        |
+| `docs/`                         | 受付の動きの詳細（[受付](docs/intake.md)、[席](docs/seats.md)、[席の状態と知らせ](docs/status.md)、[朝会・見張り・見回り](docs/scheduled.md)、[GitHub と chakai](docs/github.md)、[環境変数](docs/env.md)）               |
 
 ## volume
 
-| volume                  | マウント先             | 残るもの                                                                                                                                                                                                                                                                                                                                                      |
-| ----------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mizuya-working-claude` | `/home/worker/.claude` | Claude CLI のログイン情報（`.credentials.json`）、設定（`.claude.json`）、セッション（`projects/`）                                                                                                                                                                                                                                                           |
-| `mizuya-working-codex`  | `/home/worker/.codex`  | Codex CLI のログイン情報（`auth.json`）、設定（`config.toml`）、会話（`sessions/`）                                                                                                                                                                                                                                                                           |
-| `mizuya-working-orca`   | `/home/worker/.config` | `~/.config` の下の設定（volume の名前は前からのもの）                                                                                                                                                                                                                                                                                                         |
-| `mizuya-working-state`  | `/home/worker/state`   | フォーラム投稿と席の対応（`seats.json`）、許可を待っている操作（`approvals.json`）、止めた操作と許可の記録（`guard/`）、最後に届いた Mac の席の状態（`mac-state.json`）、活動ログの記録（`activity-log.jsonl`・`activity-log-state.json`）、記憶の口の接続情報（`memory-credentials.json`）、`hs` が prepare から push までの間に残す状態（`cache/hishaku/`） |
-| `mizuya-working-work`   | `/home/worker/work`    | 席の元にする空の git リポジトリ（`seats/`）と、席の worktree（`orca/workspaces/seats/seat-<投稿の ID>/`）。席の Claude はその中に clone する。mise が入れた道具（`.mise/`）、pnpm の store（`.pnpm-store/`）、uv のキャッシュと Python（`.cache/uv/`・`.uv/`）                                                                                                |
+| volume                  | マウント先                      | 残るもの                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mizuya-working-claude` | `/home/worker/.claude`          | Claude CLI のログイン情報（`.credentials.json`）、設定（`.claude.json`）、セッション（`projects/`）                                                                                                                                                                                                                                      |
+| `mizuya-working-codex`  | `/home/worker/.codex`           | Codex CLI のログイン情報（`auth.json`）、設定（`config.toml`）、会話（`sessions/`）                                                                                                                                                                                                                                                      |
+| `mizuya-working-orca`   | `/home/worker/.config`          | `~/.config` の下の設定（volume の名前は前からのもの）                                                                                                                                                                                                                                                                                    |
+| `mizuya-working-state`  | `/home/worker/state`            | フォーラム投稿と席の対応（`seats.json`）、許可を待っている操作（`approvals.json`）、止めた操作と許可の記録（`guard/`）、最後に届いた Mac の席の状態（`mac-state.json`）、活動ログの記録（`activity-log.jsonl`・`activity-log-state.json`）、記憶の口の接続情報（`memory-credentials.json`）、席の Rex のペインの記録（`rex-seats.json`） |
+| `mizuya-working-work`   | `/home/worker/work`             | 席の元にする空の git リポジトリ（`seats/`）と、席の worktree（`orca/workspaces/seats/seat-<投稿の ID>/`）。席の Claude はその中に clone する。mise が入れた道具（`.mise/`）、pnpm の store（`.pnpm-store/`）、uv のキャッシュと Python（`.cache/uv/`・`.uv/`）                                                                           |
+| `mizuya-working-rex`    | `/home/worker/.local/state/rex` | Rex のサーバーの記録と、内蔵 Tailscale のログイン                                                                                                                                                                                                                                                                                        |
 
 `CLAUDE_CONFIG_DIR` を `~/.claude` に向けているので、通常は `~/.claude.json` に置かれる設定も volume に入る。
 
@@ -48,16 +47,16 @@ Working（仕事）を受け持つコンテナ。Claude CLI、Codex CLI、hishak
 - GitHub の出来事
 - 会話で頼まれた仕事
 
-仕事フォーラムの投稿 1 件に席を 1 つ付け、投稿への返事を次のターンの指示として渡し、席の返事を投稿に書いてタグとリアクションで状態を見せる。席の agent のセッションは hishaku の Manager に投稿ごとの番号で預け、Mac の `hs open <番号>` で続けられる。
+仕事フォーラムの投稿 1 件に席を 1 つ付け、投稿への返事を次のターンの指示として渡し、席の返事を投稿に書いてタグとリアクションで状態を見せる。
 
-| 文書                                   | 中身                                                                                          |
-| -------------------------------------- | --------------------------------------------------------------------------------------------- |
-| [docs/intake.md](docs/intake.md)       | 受け箱、投稿の流れ、`/ai` コマンド、タグ、作業中かの見せ方、添付、会話で頼まれた仕事、許可    |
-| [docs/seats.md](docs/seats.md)         | 席の一生、hishaku の番号、Mac への貸し出し、Akarin の席、席の権限、ビルドとテスト、記憶の道具 |
-| [docs/status.md](docs/status.md)       | Talking への席の知らせ、席の状態の受け口と渡す口、活動ログ                                    |
-| [docs/scheduled.md](docs/scheduled.md) | 朝会、見張り、見回り、Dkron から起こす                                                        |
-| [docs/github.md](docs/github.md)       | GitHub の出来事、issue、chakai のタスク、席が出した PR の label                               |
-| [docs/env.md](docs/env.md)             | 環境変数のすべて                                                                              |
+| 文書                                   | 中身                                                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------------------------ |
+| [docs/intake.md](docs/intake.md)       | 受け箱、投稿の流れ、`/ai` コマンド、タグ、作業中かの見せ方、添付、会話で頼まれた仕事、許可 |
+| [docs/seats.md](docs/seats.md)         | 席の一生、Rex のペイン、Akarin の席、席の権限、ビルドとテスト、記憶の道具                  |
+| [docs/status.md](docs/status.md)       | Talking への席の知らせ、席の状態の受け口と渡す口、活動ログ                                 |
+| [docs/scheduled.md](docs/scheduled.md) | 朝会、見張り、見回り、Dkron から起こす                                                     |
+| [docs/github.md](docs/github.md)       | GitHub の出来事、issue、chakai のタスク、席が出した PR の label                            |
+| [docs/env.md](docs/env.md)             | 環境変数のすべて                                                                           |
 
 ## 環境変数
 
