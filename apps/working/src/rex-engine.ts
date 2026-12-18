@@ -35,12 +35,16 @@ export type RexEngineOptions = {
 	pollMs?: number;
 	/** 許可を求めて止まったままこの時間がたったら、受付に知らせる。auto モードの判定の間も blocked になるので、すぐには知らせない。 */
 	permissionAfterMs?: number;
+	/** ターンが終わったのに返事が記録に無いとき、記録が書き出されるのをこの時間まで待つ。 */
+	replyWaitMs?: number;
 	now?: () => Date;
 };
 
 const TERMINAL_PREFIX = "rex:";
 const POLL_MS = 2_000;
 const PERMISSION_AFTER_MS = 60_000;
+const REPLY_WAIT_MS = 10_000;
+const REPLY_RETRY_MS = 500;
 const STATE_FILE = "rex-seats.json";
 const RESUME_LOOKBACK_MS = 30 * 24 * 60 * 60_000;
 /** 打つ一行目。続く本文を貼るので、本文が / や ! で始まってもコマンドにならない。 */
@@ -115,6 +119,7 @@ export const createRexEngine = (
 	const now = opts.now ?? (() => new Date());
 	const pollMs = opts.pollMs ?? POLL_MS;
 	const permissionAfterMs = opts.permissionAfterMs ?? PERMISSION_AFTER_MS;
+	const replyWaitMs = opts.replyWaitMs ?? REPLY_WAIT_MS;
 	const runs = new Map<string, Run>();
 	let sessions: State["sessions"] = {};
 	const inbox: SeatMessage[] = [];
@@ -324,8 +329,9 @@ export const createRexEngine = (
 		dispatchId: run.dispatchId,
 	});
 
-	const finish = async (run: Run) => {
-		run.inFlight = false;
+	const readReply = async (
+		run: Run,
+	): Promise<{ text: string; found: Transcript | null }> => {
 		let found: Transcript | null = null;
 		let text = "";
 		if (run.mark !== null) {
@@ -336,6 +342,21 @@ export const createRexEngine = (
 			// 前の記録の続きでなければ、新しい会話の記録を頭から読む
 			if (found && found.path !== run.mark?.path)
 				text = await replyAfter(run.agent, found.path, 0);
+		}
+		return { text, found };
+	};
+
+	const finish = async (run: Run) => {
+		run.inFlight = false;
+		let { text, found } = await readReply(run);
+		// agent はペインに done を出してから会話の記録を書き出すことがあるので、空ならしばらく読み直す
+		for (
+			let waited = 0;
+			text.trim() === "" && waited < replyWaitMs;
+			waited += REPLY_RETRY_MS
+		) {
+			await new Promise((r) => setTimeout(r, REPLY_RETRY_MS));
+			({ text, found } = await readReply(run));
 		}
 		found ??= await transcript(run, run.launchedAt);
 		if (found)

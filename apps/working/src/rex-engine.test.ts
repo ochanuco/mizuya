@@ -132,7 +132,11 @@ afterEach(async () => {
 });
 
 const setup = (
-	over: { stateDir?: string; rex?: ReturnType<typeof fakeRex> } = {},
+	over: {
+		stateDir?: string;
+		rex?: ReturnType<typeof fakeRex>;
+		replyWaitMs?: number;
+	} = {},
 ) => {
 	const root = tempDir();
 	const stateDir = over.stateDir ?? join(root, "state");
@@ -154,6 +158,7 @@ const setup = (
 		logger: silentLogger,
 		pollMs: 5,
 		permissionAfterMs: 0,
+		replyWaitMs: over.replyWaitMs ?? 0,
 	});
 	engines.push(engine);
 	return { engine, rex, stateDir, seatsDir, claudeConfigDir };
@@ -250,6 +255,30 @@ describe("createRexEngine", () => {
 		pane.status = status("done", later());
 		expect(await nextMessages(engine)).toMatchObject([
 			{ type: "escalation", stopReason: "no_reply" },
+		]);
+	});
+
+	it("done のあとに書き出された返事を読み直して拾う", async () => {
+		const { engine, rex, claudeConfigDir } = setup({ replyWaitMs: 1_500 });
+		await engine.start();
+		await engine.startSeat({
+			name: "seat-4b",
+			title: "t",
+			spec: "s",
+			agent: "claude",
+		});
+		const pane = rex.panes[0] as Pane;
+		appendClaude(claudeConfigDir, pane.cwd, "sid-4b", [userLine("s")]);
+		pane.status = status("done", later());
+		setTimeout(
+			() =>
+				appendClaude(claudeConfigDir, pane.cwd, "sid-4b", [
+					replyLine("遅れて書けました"),
+				]),
+			600,
+		);
+		expect(await nextMessages(engine)).toMatchObject([
+			{ type: "worker_done", body: "遅れて書けました" },
 		]);
 	});
 
