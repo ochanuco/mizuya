@@ -108,7 +108,7 @@ export const createPersonaPublisher = (deps: {
 };
 
 /**
- * 席の agent の起動引数のうち、人格に当たる部分。first / reopen / resume / hs turn のどの起こし方にも同じものを付ける。
+ * 席の agent の起動引数のうち、人格に当たる部分。first / reopen / resume のどの起こし方にも同じものを付ける。
  * 人格のファイルが無いまま起こすと、人格を失った席が黙って動くので、起こさずに失敗させる。
  */
 export const seatPersonaArgs =

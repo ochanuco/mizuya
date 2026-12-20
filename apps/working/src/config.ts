@@ -36,7 +36,6 @@ const envSchema = v.object({
 	SEATS_REPO: v.optional(nonEmpty),
 	SEATS_DIR: v.optional(nonEmpty),
 	SEAT_LIMIT: v.optional(positiveInt),
-	SEAT_RUNNER: v.optional(v.picklist(["hs", "rex"])),
 	REX_BIN: v.optional(nonEmpty),
 	SEAT_LAUNCHER: v.optional(nonEmpty),
 	SEAT_SLEEP_AFTER_MINUTES: v.optional(positiveInt),
@@ -76,11 +75,6 @@ const envSchema = v.object({
 	SCHEDULER_SYNC_INTERVAL_MINUTES: v.optional(positiveInt),
 	SCHEDULER_NODE: v.optional(v.pipe(v.string(), v.regex(/^[A-Za-z0-9_.-]+$/))),
 	PATROL_SCHEDULE: v.optional(nonEmpty),
-	HISHAKU_URL: v.optional(v.pipe(v.string(), v.url())),
-	HISHAKU_ACCESS_CLIENT_ID: v.optional(nonEmpty),
-	HISHAKU_ACCESS_CLIENT_SECRET: v.optional(nonEmpty),
-	HISHAKU_HOLDER: v.optional(nonEmpty),
-	HS_BIN: v.optional(nonEmpty),
 });
 
 const SCHEDULER_KEYS = [
@@ -130,11 +124,6 @@ export type WorkingConfig = {
 	seatsDir: string;
 	/** 同時に Claude を動かしておく席の上限。 */
 	seatLimit: number;
-	/**
-	 * 席の agent の動かし方。hs は hs turn で 1 ターンずつ非対話で、rex は Rex のペインで対話のまま動かす。
-	 * rex のときは hishaku の Manager を使わない。
-	 */
-	seatRunner: "hs" | "rex";
 	rexBin: string;
 	/** Rex のペインで、環境のファイルを読んでから agent を起こすコマンド。 */
 	seatLauncher: string;
@@ -154,17 +143,6 @@ export type WorkingConfig = {
 	playwright: { url: string; clientId: string; clientSecret: string } | null;
 	/** 席の agent に渡す chakai（タスク台帳）の MCP。3 つそろったときだけ席から使える。 */
 	chakai: { url: string; clientId: string; clientSecret: string } | null;
-	/**
-	 * 席の agent のセッションを預ける hishaku の Manager。3 つそろったときだけ使う。
-	 * holder はこの受付の Commander の ID で、Mac の hs が貸し出しの持ち主として見る。
-	 */
-	hishaku: {
-		url: string;
-		clientId: string;
-		clientSecret: string;
-		holder: string;
-		bin: string;
-	} | null;
 	/** Mac から席の状態を受ける口。トークンがなければ待ち受けない。 */
 	macState: { token: string; port: number } | null;
 	/** yunomi の gateway に席の状態を渡す口。トークンがなければ待ち受けない。 */
@@ -303,7 +281,6 @@ export const loadConfig = (
 		// 既にある席の worktree をそのまま使えるよう、Orca が作っていた場所のままにする
 		seatsDir: e.SEATS_DIR ?? `${home}/work/orca/workspaces/seats`,
 		seatLimit: e.SEAT_LIMIT ?? 6,
-		seatRunner: e.SEAT_RUNNER ?? "hs",
 		rexBin: e.REX_BIN ?? "rex",
 		seatLauncher: e.SEAT_LAUNCHER ?? "/usr/local/bin/seat-launch",
 		seatSleepAfterMs: (e.SEAT_SLEEP_AFTER_MINUTES ?? 120) * 60_000,
@@ -348,20 +325,6 @@ export const loadConfig = (
 						url: e.CHAKAI_MCP_URL,
 						clientId: e.CHAKAI_ACCESS_CLIENT_ID,
 						clientSecret: e.CHAKAI_ACCESS_CLIENT_SECRET,
-					}
-				: null,
-		hishaku:
-			e.SEAT_RUNNER !== "rex" &&
-			e.HISHAKU_URL &&
-			e.HISHAKU_ACCESS_CLIENT_ID &&
-			e.HISHAKU_ACCESS_CLIENT_SECRET
-				? {
-						url: e.HISHAKU_URL,
-						clientId: e.HISHAKU_ACCESS_CLIENT_ID,
-						clientSecret: e.HISHAKU_ACCESS_CLIENT_SECRET,
-						// コンテナのホスト名は作り直すたびに変わるので、hs の既定（ホスト名）に任せない
-						holder: e.HISHAKU_HOLDER ?? "docker01",
-						bin: e.HS_BIN ?? "hs",
 					}
 				: null,
 		macState: e.MAC_STATE_TOKEN

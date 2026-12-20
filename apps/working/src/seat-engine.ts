@@ -5,15 +5,13 @@ export type SeatEngineError =
 	/** 席の作業場所を Claude CLI の信頼済みにできなかった。 */
 	| { type: "SeatTrustFailed"; command: string; reason: string }
 	/** 止めた席の worktree が無くなっていて、前の会話のまま起こせない。 */
-	| { type: "SeatWorktreeMissing"; command: string; reason: string }
-	/** 席のセッションを他の機械が借りていて起こせない。reason は持ち主。 */
-	| { type: "SeatLeaseHeld"; command: string; reason: string };
+	| { type: "SeatWorktreeMissing"; command: string; reason: string };
 
 /** 席から受付に届くメッセージ。 */
 export type SeatMessage = {
 	id: string;
 	/**
-	 * question（hs ask）、status（hs status か、続きを渡すために途中で切ったターンの返事）、worker_done（返事のあるターンの終わり）、
+	 * status（続きを渡すために途中で切ったターンの返事）、worker_done（返事のあるターンの終わり）、
 	 * escalation（返事の無いターンの終わり）、permission（席の agent がペインで許可を求めて止まったまま。body は何の許可か）。
 	 */
 	type: string;
@@ -29,33 +27,6 @@ export type SeatMessage = {
 
 /** 席で動かす CLI agent。Yukarin は Claude CLI、Akarin は Codex CLI。 */
 export type SeatAgent = PartnerAgent;
-
-/**
- * 席の agent の起こし方。
- * - start: 新規（Codex は ID を外から渡せないので、セッションを預けるときもこれ）
- * - resume: 作業ディレクトリの最新の会話を続ける
- * - session: session_id を決めて起こす。resume なら前の会話を続け、そうでなければその ID で新規に始める
- */
-export type SeatHow =
-	| "start"
-	| "resume"
-	| { sessionId: string; resume: boolean };
-
-/**
- * worktree ができてから agent を起こす前に呼ぶ。cwd は agent が動く作業場所（realpath）。
- * 起こし方と、変えるなら spec を返す。席を起こしてはいけないとき（他の機械が借りている）は持ち主を返す。
- * lease は借りた hishaku の番号と世代。席は、これで番号の会話を続けて預ける。
- */
-export type SeatPrepare = (cwd: string) => Promise<
-	Result<
-		{
-			how: SeatHow;
-			spec?: string;
-			lease?: { number: number; generation: number };
-		},
-		{ holder: string }
-	>
->;
 
 /**
  * 席の居場所。dispatchId は席に渡した仕事の ID で、席から届くメッセージを投稿に引き当てる。
@@ -80,7 +51,6 @@ export type SeatEngine = {
 		agent: SeatAgent;
 		/** 席で動かすモデル。null なら CLI の既定のモデル。 */
 		model?: string | null;
-		prepare?: SeatPrepare;
 	}) => Promise<Result<SeatHandle, SeatEngineError>>;
 	/** 止めた席の agent を前の会話のまま起こし、spec を渡す。 */
 	resumeSeat: (input: {
@@ -89,7 +59,6 @@ export type SeatEngine = {
 		spec: string;
 		agent: SeatAgent;
 		model?: string | null;
-		prepare?: SeatPrepare;
 	}) => Promise<Result<SeatHandle, SeatEngineError>>;
 	/** 席のモデルを、会話を保ったまま切り替える。次のターンから効く。 */
 	switchModel: (input: {
@@ -104,11 +73,6 @@ export type SeatEngine = {
 	}) => Promise<
 		Result<{ dispatchId: string; terminal: string | null }, SeatEngineError>
 	>;
-	/** 質問への答えを次のターンとして渡す。 */
-	reply: (input: {
-		messageId: string;
-		body: string;
-	}) => Promise<Result<void, SeatEngineError>>;
 	/** 席の agent を止める。worktree は残す。 */
 	stopSeat: (seat: {
 		dispatchId: string | null;

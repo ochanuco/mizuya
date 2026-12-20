@@ -45,7 +45,6 @@ export type Chakai = {
 			taskId: string;
 			seat: string;
 			model: string | null;
-			hishakuNo: number | null;
 		},
 	) => Promise<Result<{ id: string }, ChakaiError>>;
 	endRun: (
@@ -278,7 +277,6 @@ export const createChakai = (opts: {
 				task_id: input.taskId,
 				seat: input.seat,
 				...(input.model === null ? {} : { model: input.model }),
-				...(input.hishakuNo === null ? {} : { hishaku_no: input.hishakuNo }),
 			}),
 		endRun: async (actor, runId) => {
 			const r = await call(actor, "POST", `/runs/${id(runId)}/end`, runSchema);

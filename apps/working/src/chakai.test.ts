@@ -62,20 +62,18 @@ describe("chakai の REST の口", () => {
 		});
 	});
 
-	it("run は席の名前で始め、model と hishaku の番号は分かるときだけ渡す", async () => {
+	it("run は席の名前で始め、model は分かるときだけ渡す", async () => {
 		const { chakai, calls } = make(() => json({ id: "r1" }, 201));
 		await chakai.startRun("yukarin", {
 			taskId: "t1",
 			seat: "seat-thread1",
 			model: null,
-			hishakuNo: 1234,
 		});
 		expect(calls[0]?.url).toBe("https://chakai.example.com/v1/runs");
 		expect(calls[0]?.init.method).toBe("POST");
 		expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
 			task_id: "t1",
 			seat: "seat-thread1",
-			hishaku_no: 1234,
 		});
 	});
 
@@ -155,7 +153,6 @@ describe("chakai の REST の口", () => {
 			taskId: "t1",
 			seat: "s",
 			model: null,
-			hishakuNo: null,
 		});
 		expect(r).toMatchObject({ ok: false, error: { code: "repo_required" } });
 	});

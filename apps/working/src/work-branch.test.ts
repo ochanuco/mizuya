@@ -3,15 +3,8 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { spawnExec } from "./exec.ts";
-import { err, ok } from "./lib/core.ts";
-import { silentLogger } from "./logger.ts";
-import { fakeHishaku, tempDir } from "./test-support.ts";
-import {
-	createFindWorkBranches,
-	recordWorkBranch,
-	recordWorkBranchQuietly,
-	repoOfUrl,
-} from "./work-branch.ts";
+import { tempDir } from "./test-support.ts";
+import { createFindWorkBranches, repoOfUrl } from "./work-branch.ts";
 
 const gitEnv: Record<string, string> = {
 	PATH: process.env.PATH ?? "",
@@ -89,97 +82,5 @@ describe("createFindWorkBranches", () => {
 
 	it("worktree が無ければ空", async () => {
 		expect(await find(join(tempDir(), "missing"))).toEqual([]);
-	});
-});
-
-describe("recordWorkBranch", () => {
-	it("作業ブランチの clone が 1 つなら PATCH で書く", async () => {
-		const s = seat();
-		s.clone("example/app", { branch: "dev/fix" });
-		const h = fakeHishaku();
-		const r = await recordWorkBranch({
-			hishaku: h.hishaku,
-			number: 1234,
-			dir: s.dir,
-			find,
-		});
-		expect(r).toEqual(ok("written"));
-		expect(h.opsOf("update")).toEqual([
-			{ number: 1234, repo: "example/app", branch: "dev/fix" },
-		]);
-	});
-
-	it("既定のブランチの clone だけなら書かない", async () => {
-		const s = seat();
-		s.clone("example/app");
-		const h = fakeHishaku();
-		const r = await recordWorkBranch({
-			hishaku: h.hishaku,
-			number: 1234,
-			dir: s.dir,
-			find,
-		});
-		expect(r).toEqual(ok("skipped"));
-		expect(h.calls).toEqual([]);
-	});
-
-	it("作業ブランチの clone が 2 つなら書かない", async () => {
-		const s = seat();
-		s.clone("example/app", { branch: "dev/a" });
-		s.clone("example/lib", { branch: "dev/b" });
-		const h = fakeHishaku();
-		const r = await recordWorkBranch({
-			hishaku: h.hishaku,
-			number: 1234,
-			dir: s.dir,
-			find,
-		});
-		expect(r).toEqual(ok("skipped"));
-		expect(h.calls).toEqual([]);
-	});
-
-	it("meta に同じ値があれば PATCH を呼ばない", async () => {
-		const s = seat();
-		s.clone("example/app", { branch: "dev/fix" });
-		const h = fakeHishaku();
-		h.behavior.meta = () =>
-			ok({
-				holder: "box01",
-				generation: 1,
-				leaseExpiresAt: null,
-				pushedAt: null,
-				repo: "example/app",
-				branch: "dev/fix",
-			});
-		const r = await recordWorkBranch({
-			hishaku: h.hishaku,
-			number: 1234,
-			dir: s.dir,
-			find,
-		});
-		expect(r).toEqual(ok("unchanged"));
-		expect(h.opsOf("update")).toEqual([]);
-	});
-
-	it("PATCH の失敗は失敗として返し、quietly は投げない", async () => {
-		const s = seat();
-		s.clone("example/app", { branch: "dev/fix" });
-		const h = fakeHishaku();
-		h.behavior.update = () =>
-			err({ type: "HishakuFailed", reason: "PATCH /v1/sessions/1234 503" });
-		const input = { hishaku: h.hishaku, number: 1234, dir: s.dir, find };
-		expect(await recordWorkBranch(input)).toEqual(
-			err({ reason: "PATCH /v1/sessions/1234 503" }),
-		);
-		await expect(
-			recordWorkBranchQuietly({
-				...input,
-				find: async () => {
-					throw new Error("boom");
-				},
-				log: silentLogger,
-				threadId: "p1",
-			}),
-		).resolves.toBeUndefined();
 	});
 });

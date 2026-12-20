@@ -188,7 +188,7 @@ export const postDecisions = async (
 			deps.workForumChannelId,
 			{
 				// 決めてほしいタグで立てるので、件名の頭にもその絵文字を付ける
-				name: composeTitle(tag?.emoji ?? null, null, d.title),
+				name: composeTitle(tag?.emoji ?? null, d.title),
 				content: `<@${deps.ownerUserId}> ${d.body}${standupPostFooter(from)}`,
 				tagIds: tagId ? [tagId] : [],
 				notify: [deps.ownerUserId],
