@@ -1,4 +1,4 @@
-# Working のコンテナ。Working 受付と、受付が hs turn か Rex のペインで動かす席の Claude CLI・Codex CLI を同じコンテナで動かす。
+# Working のコンテナ。Working 受付と、受付が Rex のペインで動かす席の Claude CLI・Codex CLI を同じコンテナで動かす。
 # ビルドコンテキストはリポジトリルート: docker build -f apps/working/Dockerfile .
 FROM node:26.14.0-slim AS build
 ENV PNPM_HOME=/pnpm
