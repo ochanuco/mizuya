@@ -31,7 +31,7 @@ const envSchema = v.object({
 	WORK_DIR: v.optional(nonEmpty),
 	PERSONA_SCRIPT: v.optional(nonEmpty),
 	PERSONA_DIR: v.optional(nonEmpty),
-	HANDOFF_DIR: v.optional(nonEmpty),
+	MANAGED_CLAUDE_MD: v.optional(nonEmpty),
 	CLAUDE_BIN: v.optional(nonEmpty),
 	SEATS_REPO: v.optional(nonEmpty),
 	SEATS_DIR: v.optional(nonEmpty),
@@ -115,8 +115,8 @@ export type WorkingConfig = {
 	personaScript: string;
 	/** 人格の元ファイルの置き場。`<パートナー>/profile.yaml` などが入る。persona.sh と同じ `PERSONA_DIR` を読む。 */
 	personaDir: string;
-	/** Mac への引き継ぎの指示（prompt.md と issue-template.md）を置いたディレクトリ。 */
-	handoffDir: string;
+	/** 席の Claude が読む managed の CLAUDE.md。Codex の席には人格に続けて渡す（Codex は自分では読まない）。 */
+	managedInstructionsPath: string;
 	claudeBin: string;
 	/** 席の worktree の元にする空の git リポジトリ。 */
 	seatsRepo: string;
@@ -274,7 +274,8 @@ export const loadConfig = (
 		workDir: e.WORK_DIR ?? `${home}/work`,
 		personaScript: e.PERSONA_SCRIPT ?? `${home}/bin/persona.sh`,
 		personaDir: e.PERSONA_DIR ?? `${home}/persona`,
-		handoffDir: e.HANDOFF_DIR ?? `${home}/handoff`,
+		managedInstructionsPath:
+			e.MANAGED_CLAUDE_MD ?? "/etc/claude-code/CLAUDE.md",
 		claudeBin: e.CLAUDE_BIN ?? "claude",
 		seatsRepo: e.SEATS_REPO ?? `${home}/work/seats`,
 		// 既にある席の worktree をそのまま使えるよう、Orca が作っていた場所のままにする

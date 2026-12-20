@@ -1,4 +1,10 @@
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { claudeProjectDir } from "./agent-reply.ts";
@@ -7,7 +13,8 @@ import { silentLogger } from "./logger.ts";
 import type { RexClient, RexPane, RexStatus } from "./rex.ts";
 import { createRexEngine } from "./rex-engine.ts";
 import type { SeatMessage } from "./seat-engine.ts";
-import { tempDir } from "./test-support.ts";
+import { seatPersonaArgs } from "./seat-persona.ts";
+import { personaDirsWithFiles, tempDir } from "./test-support.ts";
 
 type Pane = RexPane & {
 	label: string;
@@ -141,7 +148,8 @@ const setup = (
 	const root = tempDir();
 	const stateDir = over.stateDir ?? join(root, "state");
 	const seatsDir = join(root, "seats");
-	const claudeConfigDir = join(root, "claude");
+	const dirs = personaDirsWithFiles(root);
+	const claudeConfigDir = dirs.claudeConfigDir;
 	const rex = over.rex ?? fakeRex();
 	const engine = createRexEngine({
 		rex: rex.client,
@@ -153,15 +161,16 @@ const setup = (
 		claudeBin: "claude",
 		codexBin: "codex",
 		claudeConfigDir,
-		codexHome: join(root, "codex"),
+		codexHome: dirs.codexHome,
 		trust: async (dir) => ok(dir),
+		personaArgs: seatPersonaArgs(dirs),
 		logger: silentLogger,
 		pollMs: 5,
 		permissionAfterMs: 0,
 		replyWaitMs: over.replyWaitMs ?? 0,
 	});
 	engines.push(engine);
-	return { engine, rex, stateDir, seatsDir, claudeConfigDir };
+	return { engine, rex, stateDir, seatsDir, claudeConfigDir, dirs };
 };
 
 const nextMessages = async (
@@ -189,7 +198,13 @@ describe("createRexEngine", () => {
 		expect(pane?.label).toBe("seat-1");
 		const argv = pane?.argv ?? [];
 		expect(argv[0]).toBe("/usr/local/bin/seat-launch");
-		expect(argv.slice(2, 5)).toEqual(["claude", "--permission-mode", "auto"]);
+		expect(argv.slice(2, 7)).toEqual([
+			"claude",
+			"--permission-mode",
+			"auto",
+			"--settings",
+			'{"outputStyle":"yukarin"}',
+		]);
 		expect(argv).toContain("--session-id");
 		expect(argv.at(-1)).toBe("/help ではなく、これは指示");
 		expect(argv.join(" ")).not.toContain("gh-secret");
@@ -212,6 +227,50 @@ describe("createRexEngine", () => {
 		const argv = rex.panes[0]?.argv ?? [];
 		expect(argv.slice(2, 4)).toEqual(["codex", "-s"]);
 		expect(readFileSync(argv[1] ?? "", "utf8")).not.toContain("LANGFUSE");
+	});
+
+	it("Codex の席には、人格を developer_instructions として最初の起動にも再開にも渡す", async () => {
+		const { engine, rex } = setup();
+		await engine.start();
+		const r = await engine.startSeat({
+			name: "seat-3",
+			title: "t",
+			spec: "s",
+			agent: "codex",
+		});
+		if (!r.ok) throw new Error("start");
+		const instructions = 'developer_instructions="akarinの人格"';
+		expect(rex.panes[0]?.argv).toContain(instructions);
+		await engine.stopSeat({
+			dispatchId: r.value.dispatchId,
+			terminal: r.value.terminal,
+		});
+		await engine.resumeSeat({
+			path: r.value.path,
+			title: "t",
+			spec: "続き",
+			agent: "codex",
+		});
+		const argv = rex.panes[1]?.argv ?? [];
+		expect(argv).toContain(instructions);
+		expect(argv.indexOf(instructions)).toBeLessThan(argv.indexOf("resume"));
+	});
+
+	it("人格のファイルが無い席は、人格を持たないまま起こさずに失敗させる", async () => {
+		const { engine, rex, dirs } = setup();
+		await engine.start();
+		rmSync(join(dirs.claudeConfigDir, "output-styles", "yukarin.md"));
+		const r = await engine.startSeat({
+			name: "seat-4",
+			title: "t",
+			spec: "s",
+			agent: "claude",
+		});
+		expect(!r.ok && r.error).toMatchObject({
+			type: "EngineFailed",
+			command: "persona",
+		});
+		expect(rex.panes).toHaveLength(0);
 	});
 
 	it("done になったら、そのターンの返事を会話の記録から読んで worker_done で届ける", async () => {
@@ -438,8 +497,9 @@ describe("createRexEngine", () => {
 			claudeBin: "claude",
 			codexBin: "codex",
 			claudeConfigDir: first.claudeConfigDir,
-			codexHome: "/nonexistent",
+			codexHome: first.dirs.codexHome,
 			trust: async (dir) => ok(dir),
+			personaArgs: seatPersonaArgs(first.dirs),
 			logger: silentLogger,
 			pollMs: 5,
 		});
@@ -492,6 +552,7 @@ describe("createRexEngine", () => {
 		});
 		const argv = rex.panes[1]?.argv ?? [];
 		expect(argv.slice(-3)).toEqual(["--resume", "sid-10", "起きて"]);
+		expect(argv).toContain('{"outputStyle":"yukarin"}');
 	});
 
 	it("モデルを変えると、次のターンで同じ会話のまま起こし直して続きを渡す", async () => {
@@ -520,6 +581,7 @@ describe("createRexEngine", () => {
 		expect(rex.killed).toContain(pane.sessionId);
 		const argv = rex.panes[1]?.argv ?? [];
 		expect(argv).toContain("opus");
+		expect(argv).toContain('{"outputStyle":"yukarin"}');
 		expect(argv.slice(-3)).toEqual(["--resume", "sid-11", "【次】\n\ny"]);
 	});
 });

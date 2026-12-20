@@ -28,6 +28,12 @@ RUN for p in yukarin akarin; do \
 		&& cp -R "/partners/$p/identity" "/partners/$p/profile.yaml" "/partners/$p/examples.yaml" "/persona/$p/"; \
 	done
 
+# 席の Claude と Codex が読む managed の CLAUDE.md。@import は -p で外のパスを読まないので、元の文書を build で 1 つに連結する。
+FROM node:26.14.0-slim AS claude-md
+COPY apps/working/guard/CLAUDE.md apps/working/guard/writing.md apps/working/guard/working.md apps/working/guard/build-claude-md.sh /src/guard/
+COPY apps/working/handoff/prompt.md apps/working/handoff/issue-template.md /src/handoff/
+RUN bash /src/guard/build-claude-md.sh > /CLAUDE.md
+
 # 席の Claude と Codex が docs を書いたときに検査する hook。正本は ochanuco/.github の actions/docs-lint にあり、版をコミット SHA で固定して取り込む。
 # DOTGITHUB_REF は Renovate が .github の main に追従して上げる。
 FROM node:26.14.0-slim AS docs-lint
@@ -148,12 +154,21 @@ ADD https://github.com/langfuse/Claude-Observability-Plugin.git#${LANGFUSE_PLUGI
 # plugin の hook は uv の script として動く。席の外（受付が動かす要約の claude）には mise の shims が無いので、image に置く。
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
 
+# 席の Claude が engineering の作業を進める pstack（pstack@cursor-plugins）。Cursor の plugin の marketplace ごと置き、
+# managed settings が directory の marketplace として指し、enabledPlugins で有効にする。main は動くので、取り込みはコミット SHA で固定し、
+# CURSOR_PLUGINS_REF は Renovate が cursor/plugins の main に追従して上げる。
+# renovate: datasource=git-refs depName=https://github.com/cursor/plugins currentValue=main
+ARG CURSOR_PLUGINS_REF=21fd23b108e61ccfbc99f48a07a3168dbec8e052
+ADD https://github.com/cursor/plugins.git#${CURSOR_PLUGINS_REF} /opt/cursor-plugins
+
 # 取り消せない操作を止める PreToolUse hook。managed settings も hook も root の持ち物にし、
 # Claude CLI（worker で動く）が書き換えて止めるのをやめさせられないようにする。
 COPY apps/working/guard/managed-settings.json /etc/claude-code/managed-settings.json
-# rtk が縮めた出力の読み方を席の Claude に伝える managed の CLAUDE.md。
-COPY apps/working/guard/CLAUDE.md /etc/claude-code/CLAUDE.md
+# 席の仕事のしかた（rtk が縮めた出力の読み方、書き方、Working の返事の決まり、Mac への引き継ぎの手順）を伝える managed の CLAUDE.md。
+COPY --from=claude-md /CLAUDE.md /etc/claude-code/CLAUDE.md
 COPY apps/working/guard/codex-requirements.toml /etc/codex/requirements.toml
+# pstack の役割ごとのモデル。start.sh が起動のたびに ~/.claude/rules/ へ置く（~/.claude は volume なので image の版に揃える）。
+COPY apps/working/guard/pstack-models.md /opt/mizuya-pstack/models.md
 COPY apps/working/src/guard/hook.ts apps/working/src/guard/decide.ts \
 	apps/working/src/guard/env.ts apps/working/src/guard/ledger.ts \
 	apps/working/src/guard/bash.ts apps/working/src/guard/shell.ts \
@@ -193,11 +208,9 @@ ENV MISE_DATA_DIR=/home/worker/work/.mise \
 	UV_PYTHON_INSTALL_DIR=/home/worker/work/.uv/python \
 	npm_config_store_dir=/home/worker/work/.pnpm-store
 
-# 人格の元ファイルをそのまま連結して席の Claude に渡す。
+# 人格の口が使えないときの人格。persona.sh が元ファイルを連結して、席の人格のファイルに書く。
 COPY --from=persona --chown=worker:worker /persona/ /home/worker/persona/
 COPY --chown=worker:worker apps/working/persona.sh /home/worker/bin/persona.sh
-# Mac への引き継ぎの手順と申し送りの雛形。受付が席の Claude に渡す前置きに足す。
-COPY apps/working/handoff/prompt.md apps/working/handoff/issue-template.md /home/worker/handoff/
 # TAKT のグローバル設定。~/.takt は volume に入れていないので、イメージに焼き込む。
 COPY --from=takt --chown=worker:worker /home/worker/.takt/ /home/worker/.takt/
 COPY --chown=worker:worker apps/working/takt/ /home/worker/.takt/

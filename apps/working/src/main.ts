@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import {
@@ -35,14 +35,13 @@ import { startInbox } from "./inbox.ts";
 import { agentOf, createIntake, type SeatPartner } from "./intake.ts";
 import { createGhIssueTracker } from "./issue-close.ts";
 import { pickupIssues, startIssuePickupTimer } from "./issue-pickup.ts";
-import { ok, PARTNER_IDS } from "./lib/core.ts";
+import { ok, PARTNER_IDS, type PartnerId } from "./lib/core.ts";
 import { createLogger } from "./logger.ts";
 import { createMacStateServer, openMacStateStore } from "./mac-state.ts";
 import { credentialsPathOf } from "./memory-cli/cli.ts";
 import { openPatrolStore } from "./patrol.ts";
 import { createPersonaLoader } from "./persona.ts";
 import { readTypicalSleep } from "./persona-profile.ts";
-import { buildSeatPreamble } from "./prompts.ts";
 import { startRepoMapSync } from "./repo-map/sync.ts";
 import { createRexClient } from "./rex.ts";
 import { createRexEngine } from "./rex-engine.ts";
@@ -56,6 +55,7 @@ import {
 import type { SeatEngine } from "./seat-engine.ts";
 import { claudeSeatEnv, seatEnv } from "./seat-env.ts";
 import { createSeatEventSender } from "./seat-events.ts";
+import { createPersonaPublisher, seatPersonaArgs } from "./seat-persona.ts";
 import { createSeatStatusServer } from "./seat-status.ts";
 import { openSeatStore } from "./seat-store.ts";
 import { createSeatWorktrees } from "./seat-worktree.ts";
@@ -114,23 +114,30 @@ const personaOf = async (args: string[]) =>
 	).stdout;
 await mkdir(cfg.stateDir, { recursive: true });
 await mkdir(cfg.workDir, { recursive: true });
-const handoffPrompt = await readFile(join(cfg.handoffDir, "prompt.md"), "utf8");
-const issueTemplate = await readFile(
-	join(cfg.handoffDir, "issue-template.md"),
-	"utf8",
-);
+// 席の人格は、席の agent が読む場所に書く（claude は output style、codex は developer_instructions の元）
+const personaDirs = {
+	claudeConfigDir:
+		process.env.CLAUDE_CONFIG_DIR ?? `${process.env.HOME ?? ""}/.claude`,
+	codexHome: cfg.codexHome,
+};
+const publisherOf = (
+	partner: PartnerId,
+	load: () => Promise<string>,
+): (() => Promise<void>) =>
+	createPersonaPublisher({
+		partner,
+		dirs: personaDirs,
+		load,
+		managedInstructionsPath: cfg.managedInstructionsPath,
+		logger,
+	});
 const yukarinPersona = createPersonaLoader({
 	partner: "yukarin",
 	connection: cfg.memory,
 	fallback: () => personaOf([]),
 	logger,
 });
-const preamble = async () =>
-	buildSeatPreamble({
-		persona: await yukarinPersona(),
-		handoffPrompt,
-		issueTemplate,
-	});
+const publishYukarinPersona = publisherOf("yukarin", yukarinPersona);
 
 // yunomi-memory はこのファイルから接続情報を読む。Claude CLI の環境変数に service token を載せないため
 const credentialsPath = credentialsPathOf(cfg.stateDir);
@@ -181,12 +188,15 @@ const akarin: SeatPartner | null = await (async () => {
 		return null;
 	}
 	const akarinDiscord = createDiscordRest({ token, logger });
-	const akarinPersona = createPersonaLoader({
-		partner: "akarin",
-		connection: cfg.memory,
-		fallback: () => personaOf(["akarin"]),
-		logger,
-	});
+	const publishPersona = publisherOf(
+		"akarin",
+		createPersonaLoader({
+			partner: "akarin",
+			connection: cfg.memory,
+			fallback: () => personaOf(["akarin"]),
+			logger,
+		}),
+	);
 	const akarinMe = await akarinDiscord.me();
 	if (!akarinMe.ok) {
 		logger.error("akarin discord login failed; akarin seats disabled", {
@@ -197,15 +207,11 @@ const akarin: SeatPartner | null = await (async () => {
 	return {
 		discord: akarinDiscord,
 		botUserId: akarinMe.value.id,
-		preamble: async () =>
-			buildSeatPreamble({
-				persona: await akarinPersona(),
-				handoffPrompt,
-				issueTemplate,
-				partnerName: "Akarin",
-			}),
+		publishPersona,
 	};
 })();
+// 受付を作り直した後に、まだ新しい席を作る前の再開でも、席が人格のファイルを読めるようにしておく
+await Promise.all([publishYukarinPersona(), akarin?.publishPersona()]);
 
 const env = childEnv(process.env, cfg.stateDir);
 const summarize = createSummarizer({
@@ -243,10 +249,10 @@ const engine: SeatEngine & { close: () => Promise<void> } = createRexEngine({
 	launcher: cfg.seatLauncher,
 	claudeBin: cfg.claudeBin,
 	codexBin: "codex",
-	claudeConfigDir:
-		process.env.CLAUDE_CONFIG_DIR ?? `${process.env.HOME ?? ""}/.claude`,
+	claudeConfigDir: personaDirs.claudeConfigDir,
 	codexHome: cfg.codexHome,
 	trust: trustSeat,
+	personaArgs: seatPersonaArgs(personaDirs),
 	logger,
 });
 const seats = await openSeatStore(cfg.stateDir);
@@ -417,7 +423,7 @@ const intake = createIntake({
 	standupDone: async (text, blocked, kind, partner) => {
 		await finishStandup(standupDeps, text, blocked, kind, partner);
 	},
-	preamble,
+	publishPersona: publishYukarinPersona,
 	botUserId: yukarinMe.value.id,
 	system,
 	systemUserId: me.value.id,

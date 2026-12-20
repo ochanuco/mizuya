@@ -14,6 +14,13 @@ fi
 if ! { claude plugin marketplace add /opt/langfuse-observability && claude plugin install langfuse-observability@langfuse-observability; } >/dev/null 2>&1; then
 	echo "start.sh: Claude CLI に Langfuse の plugin を入れられなかった" >&2
 fi
+# pstack も同じ。plugin は /opt/cursor-plugins をその場で読む。
+if ! { claude plugin marketplace add /opt/cursor-plugins && claude plugin install pstack@cursor-plugins; } >/dev/null 2>&1; then
+	echo "start.sh: Claude CLI に pstack を入れられなかった" >&2
+fi
+# pstack の役割ごとのモデルは Claude の rules として読まれる。image の版を毎回置いて、volume に古い版を残さない。
+mkdir -p "$CLAUDE_CONFIG_DIR/rules"
+cp /opt/mizuya-pstack/models.md "$CLAUDE_CONFIG_DIR/rules/pstack-models.md"
 # hook はキーを見る前に依存（langfuse の SDK）を uv で揃える。最初の Stop で数秒待たせないよう、先に UV_CACHE_DIR に入れておく。
 if ! uv sync --quiet --script /opt/langfuse-observability/hooks/langfuse_hook.py >/dev/null 2>&1; then
 	echo "start.sh: Langfuse の plugin の依存を入れられなかった" >&2

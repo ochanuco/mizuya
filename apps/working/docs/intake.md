@@ -93,7 +93,7 @@ Working 受付が Discord の投稿をどう席に渡し、席の返事をどう
 - `out/` の外を指すパスと、実体が `out/` の外にあるシンボリックリンクは付けない。
 - Discord の上限（1 件に 10 個、1 ファイル 10 MB、1 件の合計 24 MB）を超えるもの、無いファイル、取れなかった画像は付けず、本文の最後に「添付できなかったもの」として理由と一緒に書く。
 - chimera は Cloudflare Access の後ろにある。受付は `CHIMERA_ACCESS_CLIENT_ID` / `CHIMERA_ACCESS_CLIENT_SECRET` の service token を付けて取り、Access のログイン画面への転送や画像でない応答は失敗として扱う。chimera の設定が欠けていれば、`chimera:` の行は「受付に chimera の設定が無い」と書く。
-- 席への使い方は `WORKING_INSTRUCTIONS` に書いてある（chimera で描いたら short_id を返事に書く）。
+- 席への使い方は `guard/working.md` に書いてある（chimera で描いたら short_id を返事に書く）。
 
 ## 会話で頼まれた仕事
 

@@ -12,6 +12,7 @@ import type {
 	SeatHandle,
 	SeatMessage,
 } from "./seat-engine.ts";
+import type { SeatPersonaArgs } from "./seat-persona.ts";
 import type { createSeatWorktrees } from "./seat-worktree.ts";
 
 export type RexEngineOptions = {
@@ -31,6 +32,8 @@ export type RexEngineOptions = {
 	codexHome: string;
 	/** 席の作業場所を Claude CLI の信頼済みにし、登録した realpath を返す。 */
 	trust: (dir: string) => Promise<Result<string, { reason: string }>>;
+	/** 人格を席の agent に渡す起動引数。最初の起動にも、開き直しにも、再開にも付ける。 */
+	personaArgs: SeatPersonaArgs;
 	logger: Logger;
 	pollMs?: number;
 	/** 許可を求めて止まったままこの時間がたったら、受付に知らせる。auto モードの判定の間も blocked になるので、すぐには知らせない。 */
@@ -197,6 +200,7 @@ export const createRexEngine = (
 		model: string | null,
 		how: "start" | "resume",
 		sessionId: string | null,
+		persona: readonly string[],
 		prompt: string,
 	) => {
 		if (agent === "claude") {
@@ -209,6 +213,7 @@ export const createRexEngine = (
 			return [
 				opts.claudeBin,
 				...SEAT_CLAUDE_FLAGS,
+				...persona,
 				...(model ? ["--model", model] : []),
 				...resume,
 				prompt,
@@ -217,6 +222,7 @@ export const createRexEngine = (
 		// Codex は Claude の opus のような短い名前を解決しない
 		const flags = [
 			...SEAT_CODEX_FLAGS,
+			...persona,
 			...(model ? ["-m", `gpt-5.6-${model}`] : []),
 		];
 		if (how === "start") return [opts.codexBin, ...flags, prompt];
@@ -249,6 +255,8 @@ export const createRexEngine = (
 						since: new Date(now().getTime() - RESUME_LOOKBACK_MS),
 					})
 				: null;
+		const persona = await opts.personaArgs(run.agent);
+		if (!persona.ok) return err(failed("persona", persona.error.reason));
 		const envFile = await writeEnv(run.agent);
 		const opened = await opts.rex.open({
 			label: basename(run.path),
@@ -256,7 +264,7 @@ export const createRexEngine = (
 			argv: [
 				opts.launcher,
 				envFile,
-				...argvOf(run.agent, run.model, how, sessionId, prompt),
+				...argvOf(run.agent, run.model, how, sessionId, persona.value, prompt),
 			],
 		});
 		if (!opened.ok)

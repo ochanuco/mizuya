@@ -88,14 +88,19 @@ Rex のアプリで席のタブやウィンドウを閉じると、Rex のセッ
 
 ## 席の agent に渡すもの
 
-新しい席の spec は、次のものを連結した前置きに、投稿で頼まれたこと（完了のあとなら投稿のこれまでのやりとり）を続けたものになる。
+席の最初のメッセージは、投稿で頼まれたこと（完了のあとなら投稿のこれまでのやりとり）だけになる。人格と仕事のしかたは、席の agent の設定として渡す。
 
-- 人格（[人格](../README.md#人格)）
-- 仕事のしかた（`src/prompts.ts` の `WORKING_INSTRUCTIONS`）
-- Mac への引き継ぎの手順（`handoff/prompt.md`）
-- 申し送りの雛形（`handoff/issue-template.md`）
+- 人格（[人格](../README.md#人格)）: Claude は output style、Codex は `developer_instructions`
+- 仕事のしかた: managed の CLAUDE.md（`/etc/claude-code/CLAUDE.md`）。Claude Code は自分で読み、Codex には人格に続けて渡す。image の build で、次の文書をこの順に連結して作る。
+  - `guard/CLAUDE.md`
+  - `guard/writing.md`
+  - `guard/working.md`
+  - `handoff/prompt.md`（Mac への引き継ぎの手順）
+  - `handoff/issue-template.md`（申し送りの雛形）
 
-仕事のしかたには、投稿への返事はターンの最後のメッセージに書くこと、途中で聞きたいことは返事に書いて `状態: 決めてほしい` で終えること、返事の最後の行に状態を書くことを入れてある。
+どの起こし方（最初、モデルを変えた開き直し、寝かせた席の再開）にも、人格の同じ引数を付ける。人格のファイルが無いときは、人格を持たない席を黙って動かさず、起こすのを断る。Codex には、ファイルを読んで developer instructions にする設定が無いので、`-c` で渡す。Codex は再開した会話に、最初に渡された developer instructions をそのまま保つ。
+
+仕事のしかたの中身と、それが誰に向けたものかは `guard/working.md` に書いてある。
 
 ## 関連リポジトリセット
 
@@ -128,6 +133,8 @@ managed settings（`/etc/claude-code/managed-settings.json`、root の持ち物�
 - `extraKnownMarketplaces` と `enabledPlugins`: TokenEconomizer（image の `/opt/tokeneconomizer`）と Langfuse の plugin（`langfuse-observability@langfuse-observability`、image の `/opt/langfuse-observability`）を強制的に有効にする。`allowManagedHooksOnly` の下で plugin の hook が動くのは、managed settings が有効にした plugin に限られるからだ。start.sh が起動のたびに `claude plugin install` で入れる。
   - TokenEconomizer が学んだことは `~/.tokeneconomizer`（work の volume）に残る。
   - Langfuse の plugin は Stop と SessionEnd の hook で、その回の会話を Langfuse に trace として送る。版はコミット SHA で固定し、Renovate が tag と一緒に上げる。キーが無い Claude では何も送らない。hook のログは `~/.claude/state/langfuse_hook.log` に残る。
+  - pstack（`pstack@cursor-plugins`、image の `/opt/cursor-plugins`）は、席がエンジニアリングの作業を `/pstack:poteto-mode` の流儀で進めるための plugin で、hook を持たない。取り込みはコミット SHA（`CURSOR_PLUGINS_REF`）で固定し、Renovate が cursor/plugins の main に追従する PR を立てる（自動マージはしない）。`/pstack:poteto-mode` はスキルの呼び出しからは起こせないので、managed の CLAUDE.md が `SKILL.md` を自分で読むよう指示する。Claude の席だけで使い、Codex の席には入れない。
+  - pstack の役割ごとのモデルは `guard/pstack-models.md` で決め、start.sh が起動のたびに `~/.claude/rules/pstack-models.md` へ置く。
 - `disableClaudeAiConnectors`: ログインした claude.ai のアカウントのコネクタ（Gmail、Google Drive など）を席に読み込ませない。席は持ち主の名前で動き、Web のページや依頼の文面も読むので、使わない道具は持たせない。席に要る道具は MCP サーバーとして明示して足す。MCP の道具は既定の tool search で遅延読み込みし、最初の入力には名前だけが載る。
 
 席の agent の環境は、受付が許可リストで組む。渡すものは次のとおりで、ほかの変数は渡さない。
@@ -140,14 +147,14 @@ managed settings（`/etc/claude-code/managed-settings.json`、root の持ち物�
 
 Discord のトークン、受け箱の token と service token、`MAC_STATE_TOKEN`・`SEAT_STATUS_TOKEN`、記憶の口・chimera・chakai の service token、スケジューラの token は席に渡さない。
 
-受付は起動のたびに、Claude CLI の設定（`CLAUDE_CONFIG_DIR/.claude.json`）の user スコープの MCP サーバー `chakai`（タスク台帳）を書き直す。席の環境変数には秘密を渡さないので、Access のヘッダーと `X-Actor: yukarin` を値のまま書き、`.claude.json` の読み出しは hook が止める。chakai は `X-Actor` で Yukarin の席からの呼び出しと見分ける。`CHAKAI_*` が欠けていれば消す。使い方は chakai の MCP が instructions で返すので、`WORKING_INSTRUCTIONS` には書かない。同じ設定に MCP サーバー `playwright`（代理操作するブラウザ。Akarin の席の Codex と同じ Access のヘッダー）も書き、見張りで、開いたあとに中身を読み込むページを開けるようにする。`PLAYWRIGHT_*` が欠けていれば消す。件名の要約は同じ設定を読むので、`--strict-mcp-config` で MCP サーバーにつながせない。
+受付は起動のたびに、Claude CLI の設定（`CLAUDE_CONFIG_DIR/.claude.json`）の user スコープの MCP サーバー `chakai`（タスク台帳）を書き直す。席の環境変数には秘密を渡さないので、Access のヘッダーと `X-Actor: yukarin` を値のまま書き、`.claude.json` の読み出しは hook が止める。chakai は `X-Actor` で Yukarin の席からの呼び出しと見分ける。`CHAKAI_*` が欠けていれば消す。使い方は chakai の MCP が instructions で返すので、managed の CLAUDE.md には書かない。同じ設定に MCP サーバー `playwright`（代理操作するブラウザ。Akarin の席の Codex と同じ Access のヘッダー）も書き、見張りで、開いたあとに中身を読み込むページを開けるようにする。`PLAYWRIGHT_*` が欠けていれば消す。件名の要約は同じ設定を読むので、`--strict-mcp-config` で MCP サーバーにつながせない。
 
 ## 席の Codex の権限
 
 持ち主の方針（都度許可を求めない、手元と同じものが見える）に合わせ、席の Codex は承認なし（`codex exec` は承認を求めない）・sandbox なし（`-s danger-full-access`）で動く。worktree への書き込み、ネットワーク、`git push`、`gh` を聞かずに実行する。コンテナが外側の囲いになり、Codex の sandbox（bubblewrap）は使わない。
 
 - `/etc/codex/requirements.toml`（root の持ち物）で、Claude CLI と同じ PreToolUse hook（`src/guard/hook.ts`）と SessionStart hook（`src/repo-map/hook.ts`）を managed hook として登録し、`allow_managed_hooks_only = true` で作業場所や `CODEX_HOME` の hook を読ませない。managed hook は信頼の確認なしで動く。
-- PreToolUse hook は、Claude の席と同じく秘密情報の読み出し（`~/.codex` の `auth.json` を含む）と、秘密情報や許可の記録の場所への書き込み（`apply_patch` でのファイルの書き換えを含む）を止める。止めた操作の許可の流れは Claude の席と同じ。Codex には auto モードの判定が無いので、取り消せない操作の前に聞くのは `WORKING_INSTRUCTIONS` の指示による。
+- PreToolUse hook は、Claude の席と同じく秘密情報の読み出し（`~/.codex` の `auth.json` を含む）と、秘密情報や許可の記録の場所への書き込み（`apply_patch` でのファイルの書き換えを含む）を止める。止めた操作の許可の流れは Claude の席と同じ。Codex には auto モードの判定が無いので、取り消せない操作の前に聞くのは `guard/working.md` の指示による。
 - 同じ requirements.toml で、rtk の PreToolUse hook（`rtk hook codex`）と TokenEconomizer の hook も登録する。plugin の hook は `allow_managed_hooks_only` で読まれないので、plugin の `codex-hooks.json` と同じものをここに持つ。plugin は start.sh が起動のたびに `codex plugin add` で入れ直し、skill だけがそちらから来る。
 - 同じ requirements.toml で、docs-lint の Stop hook も登録する。Codex の書き換えは Edit・Write を通らないので、PostToolUse の検査は無く、ターンの終わりにまとめて確かめる。
 - 受付は起動のたびに、`CODEX_HOME/config.toml` の MCP サーバーを書き直す。席の環境変数には秘密を渡さないので、Access のヘッダーは値のまま書き、`~/.codex` の読み出しは hook が止める。
@@ -164,11 +171,11 @@ Discord のトークン、受け箱の token と service token、`MAC_STATE_TOKE
 - `~/work` の下の `mise.toml` は信頼済みとして扱う（`MISE_TRUSTED_CONFIG_PATHS`）ので、`mise trust` は要らない。
 - 受付（start.sh が起動する node）の `PATH` には shims を足さない。受付はイメージの node で動く。
 - TAKT のグローバル設定（`apps/working/takt/` → `~/.takt/`）は provider を `claude-sdk` にしてあり、席の claude のログインで動く。
-- TAKT が起動する claude は Bash の承認に答えられず、テストを実行できない。テストはリポジトリの `.takt/config.yaml` の command gate（`workflow_overrides` の `type: command`）で TAKT に実行させ、落ちれば実装の step に差し戻させる。席の Claude は、ゲートのあるリポジトリに限って TAKT を使う（`WORKING_INSTRUCTIONS`）。
+- TAKT が起動する claude は Bash の承認に答えられず、テストを実行できない。テストはリポジトリの `.takt/config.yaml` の command gate（`workflow_overrides` の `type: command`）で TAKT に実行させ、落ちれば実装の step に差し戻させる。席の Claude は、ゲートのあるリポジトリに限って TAKT を使う（`guard/working.md`）。
 
 ## 記憶の道具
 
-席の agent は `yunomi-memory` で、Talking と共有する長い記憶を読み書きする。受付も、席が完了したときと Mac に引き継いだときに 1 行残す。決まったことと終わったことは、そのつど 1 件 1 行ずつ残すよう `WORKING_INSTRUCTIONS` に書いてある。
+席の agent は `yunomi-memory` で、Talking と共有する長い記憶を読み書きする。受付も、席が完了したときと Mac に引き継いだときに 1 行残す。決まったことと終わったことは、そのつど 1 件 1 行ずつ残すよう `guard/working.md` に書いてある。
 
 ```sh
 yunomi-memory read                                         # 事実・出来事・open loop・目標・見張りを JSON で出す
