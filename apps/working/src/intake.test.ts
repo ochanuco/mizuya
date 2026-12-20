@@ -3046,7 +3046,7 @@ describe("chakai の親タスクの席", () => {
 		const l = ledger();
 		const o = fakeEngine();
 		vi.mocked(o.engine.startSeat).mockResolvedValueOnce(
-			err({ type: "EngineFailed", command: "hs turn", reason: "boom" }),
+			err({ type: "EngineFailed", command: "start", reason: "boom" }),
 		);
 		const { r } = await begin({ seatEngine: o }, l);
 		expect(r).toMatchObject({ ok: false, error: { type: "SeatFailed" } });
@@ -3747,7 +3747,7 @@ describe("Talking への席の知らせ", () => {
 	it("席を始められなかったら failed を知らせ、started は知らせない", async () => {
 		const o = fakeEngine();
 		vi.mocked(o.engine.startSeat).mockResolvedValueOnce(
-			err({ type: "SeatTrustFailed", command: "hs turn", reason: "boom" }),
+			err({ type: "SeatTrustFailed", command: "trust", reason: "boom" }),
 		);
 		const s = await setup({ seatEngine: o });
 		s.d.addThread("p1", "README の誤字");
