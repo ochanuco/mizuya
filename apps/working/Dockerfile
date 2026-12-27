@@ -1,6 +1,6 @@
 # Working のコンテナ。Working 受付と、受付が Rex のペインで動かす席の Claude CLI・Codex CLI を同じコンテナで動かす。
 # ビルドコンテキストはリポジトリルート: docker build -f apps/working/Dockerfile .
-FROM node:26.14.0-slim AS build
+FROM node:26.15.1-slim AS build
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 # Node 25 から corepack が同梱されなくなったので npm から入れる
@@ -11,15 +11,15 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
     pnpm install --frozen-lockfile --filter @mizuya/working... \
  && pnpm --filter @mizuya/working deploy --prod --legacy /out
 
-FROM node:26.14.0-slim AS node
+FROM node:26.15.1-slim AS node
 
 # TAKT の claude-sdk provider の SDK。~/.takt の下に入り、イメージに焼き込む。版は mise/config.toml の takt と揃える。
-FROM node:26.14.0-slim AS takt
+FROM node:26.15.1-slim AS takt
 ENV TAKT_CONFIG_DIR=/home/worker/.takt
 RUN npx -y takt@0.74.0 install claude-sdk
 
 # 人格の元ファイル。正本は yunomi の partners にあり、版をコミット SHA で固定して取り込む。YUNOMI_REF は Renovate が yunomi の main に追従して上げる。
-FROM node:26.14.0-slim AS persona
+FROM node:26.15.1-slim AS persona
 # renovate: datasource=git-refs depName=https://github.com/ochanuco/yunomi currentValue=main
 ARG YUNOMI_REF=d6b21d841379e73e1537e9b8a9eba5ff41a6c9e0
 ADD https://github.com/ochanuco/yunomi.git#${YUNOMI_REF}:partners /partners
@@ -29,14 +29,14 @@ RUN for p in yukarin akarin; do \
 	done
 
 # 席の Claude と Codex が読む managed の CLAUDE.md。@import は -p で外のパスを読まないので、元の文書を build で 1 つに連結する。
-FROM node:26.14.0-slim AS claude-md
+FROM node:26.15.1-slim AS claude-md
 COPY apps/working/guard/CLAUDE.md apps/working/guard/writing.md apps/working/guard/working.md apps/working/guard/build-claude-md.sh /src/guard/
 COPY apps/working/handoff/prompt.md apps/working/handoff/issue-template.md /src/handoff/
 RUN bash /src/guard/build-claude-md.sh > /CLAUDE.md
 
 # 席の Claude と Codex が docs を書いたときに検査する hook。正本は ochanuco/.github の actions/docs-lint にあり、版をコミット SHA で固定して取り込む。
 # DOTGITHUB_REF は Renovate が .github の main に追従して上げる。
-FROM node:26.14.0-slim AS docs-lint
+FROM node:26.15.1-slim AS docs-lint
 RUN npm install -g corepack@0.36.0 && corepack enable
 # renovate: datasource=git-refs depName=https://github.com/ochanuco/.github currentValue=main
 ARG DOTGITHUB_REF=76e5200368f56848e54dd7b7f37f23b092f8dd4b
