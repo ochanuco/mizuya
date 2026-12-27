@@ -158,7 +158,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
 # managed settings が directory の marketplace として指し、enabledPlugins で有効にする。main は動くので、取り込みはコミット SHA で固定し、
 # CURSOR_PLUGINS_REF は Renovate が cursor/plugins の main に追従して上げる。
 # renovate: datasource=git-refs depName=https://github.com/cursor/plugins currentValue=main
-ARG CURSOR_PLUGINS_REF=21fd23b108e61ccfbc99f48a07a3168dbec8e052
+ARG CURSOR_PLUGINS_REF=3f7f415a493a0d5d42c8a178469f0146e8e7f6a1
 ADD https://github.com/cursor/plugins.git#${CURSOR_PLUGINS_REF} /opt/cursor-plugins
 
 # 取り消せない操作を止める PreToolUse hook。managed settings も hook も root の持ち物にし、
