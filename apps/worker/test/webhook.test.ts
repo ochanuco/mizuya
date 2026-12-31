@@ -61,11 +61,12 @@ function services({
 	pendingDeployments = pending("production-approval"),
 	messages = [] as unknown[],
 	discordPost = () => Response.json({ id: "new" }) as Response,
+	discordList = undefined as (() => Response) | undefined,
 } = {}) {
 	return mockFetch((call: Call) => {
 		if (call.url === PENDING_URL) return Response.json(pendingDeployments);
 		if (call.method === "GET" && call.url.startsWith(MESSAGES_URL)) {
-			return Response.json(messages);
+			return discordList?.() ?? Response.json(messages);
 		}
 		if (call.method === "POST" && call.url === MESSAGES_URL) {
 			return discordPost();
@@ -241,6 +242,54 @@ describe("POST /github/webhook", () => {
 		});
 		const { response } = await webhook(workflowJobPayload("waiting"));
 		expect(response.status).toBe(502);
+	});
+
+	const rateLimited = (seconds: string) =>
+		new Response("{}", { status: 429, headers: { "retry-after": seconds } });
+
+	it("回数制限に当たったら、求められた時間だけ待って送り直す", async () => {
+		let limited = 0;
+		const once = (ok: () => Response) => () =>
+			limited++ % 2 === 0 ? rateLimited("0.01") : ok();
+		const calls = services({
+			discordList: once(() => Response.json([])),
+			discordPost: once(() => Response.json({ id: "new" })),
+		});
+		const { response } = await webhook(workflowJobPayload("waiting"));
+		expect(await response.text()).toBe("posted 1");
+		expect(calls.map((c) => c.method)).toEqual([
+			"GET",
+			"GET",
+			"GET",
+			"POST",
+			"POST",
+		]);
+	});
+
+	it("求められた時間が長すぎるときは待たずに 502 を返す", async () => {
+		const calls = services({ discordPost: () => rateLimited("60") });
+		const { response } = await webhook(workflowJobPayload("waiting"));
+		expect(response.status).toBe(502);
+		expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+	});
+
+	it("メッセージの履歴を読めなくても投稿し、同じ承認待ちは二度投稿しない", async () => {
+		const calls = services({
+			discordList: () => new Response("unavailable", { status: 503 }),
+		});
+		const made = await makeEnv();
+		const payload = workflowJobPayload("waiting");
+		for (const delivery of ["d1", "d2"]) {
+			const { response } = await webhook(
+				payload,
+				"workflow_job",
+				undefined,
+				delivery,
+				made,
+			);
+			expect(response.status).toBe(200);
+		}
+		expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
 	});
 
 	it("待っていた job が in_progress になったら、承認として決着させてボタンを消す", async () => {
