@@ -54,15 +54,48 @@ export type DiscordError = {
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: DiscordError };
 
+// GitHub の webhook は 10 秒で切れる。検索と投稿で 2 回待っても収まる長さにする
+const RATE_LIMIT_PATIENCE_MS = 4_000;
+
+const patienceEnd = () => Date.now() + RATE_LIMIT_PATIENCE_MS;
+
+/** 429 の応答が求める待ち時間。0 でも続けて送らないよう下限を置く。読めなければ null */
+function retryAfterMs(res: Response): number | null {
+	const header = res.headers.get("retry-after");
+	const seconds = header === null ? Number.NaN : Number(header);
+	return Number.isFinite(seconds) ? Math.max(seconds * 1000, 100) : null;
+}
+
+/** 回数制限に当たったら、until を越えない限り Discord の求める時間だけ待って送り直す */
+async function fetchWithinLimits(
+	url: string,
+	init: RequestInit,
+	until: number,
+): Promise<Response> {
+	for (;;) {
+		const res = await fetch(url, init);
+		if (res.status !== 429) return res;
+		const wait = retryAfterMs(res);
+		if (wait === null || Date.now() + wait >= until) return res;
+		await res.body?.cancel();
+		await new Promise((resolve) => setTimeout(resolve, wait));
+	}
+}
+
 async function call(
 	path: string,
 	init: RequestInit,
 	botToken: string | null,
+	until = patienceEnd(),
 ): Promise<Result<unknown>> {
 	const headers: Record<string, string> = { "user-agent": USER_AGENT };
 	if (botToken) headers.authorization = `Bot ${botToken}`;
 	if (init.body) headers["content-type"] = "application/json";
-	const res = await fetch(`${API}${path}`, { ...init, headers });
+	const res = await fetchWithinLimits(
+		`${API}${path}`,
+		{ ...init, headers },
+		until,
+	);
 	if (!res.ok) {
 		return {
 			ok: false,
@@ -111,6 +144,7 @@ export async function findMessages(
 	channelId: string,
 	predicate: (message: Message) => boolean,
 ): Promise<Result<Message[]>> {
+	const until = patienceEnd();
 	const found: Message[] = [];
 	let before: string | null = null;
 	for (let page = 0; page < SEARCH_PAGES; page++) {
@@ -119,6 +153,7 @@ export async function findMessages(
 			`/channels/${channelId}/messages?${query}`,
 			{ method: "GET" },
 			botToken,
+			until,
 		);
 		if (!res.ok) return res;
 		const parsed = v.safeParse(v.array(MessageSchema), res.value);

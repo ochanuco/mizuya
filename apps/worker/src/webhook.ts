@@ -123,8 +123,9 @@ async function postWaiting(job: WorkflowJob, env: Bindings): Promise<Response> {
 		env,
 		(t) => t.repo === repo && t.runId === runId,
 	);
-	if (!existing.ok) return discordError(existing.error);
-	const posted = existing.value
+	// GitHub は失敗した配信を送り直さない。履歴を読めなくても、二重の投稿は下の記録が防ぐので投稿まで進む
+	if (!existing.ok) console.error("discord: 履歴の取得に失敗", existing.error);
+	const posted = (existing.ok ? existing.value : [])
 		.map((m) => targetOf(m))
 		.filter((t): t is ReviewTarget => t !== null);
 
