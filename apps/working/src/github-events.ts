@@ -106,6 +106,8 @@ export type EventRunDeps = {
 	seatBranches: () => Promise<readonly WorkBranch[]>;
 	/** 席に渡す記憶。持ち主が知らせないと決めた件を、席が投稿せずに済ませるため。 */
 	readMemory: () => Promise<unknown>;
+	/** 席に渡す、前に聞いて片付いていない投稿。 */
+	readAsked: () => Promise<unknown>;
 	now?: () => Date;
 	logger: Logger;
 };
@@ -164,12 +166,13 @@ export const runGithubEvents = async (
 	const now = (deps.now ?? (() => new Date()))();
 	const memory =
 		bySubject.size > 0 ? memoryForSeat(await deps.readMemory()) : undefined;
+	const asked = bySubject.size > 0 ? await deps.readAsked() : undefined;
 	const seats: string[] = [];
 	for (const [subject, group] of bySubject) {
 		const id = await deps.start(
 			eventPrompt({
 				now,
-				materials: toModelJson({ subject, events: group, memory }),
+				materials: toModelJson({ subject, events: group, asked, memory }),
 			}),
 			"event",
 		);
