@@ -2,6 +2,7 @@ import * as v from "valibot";
 import type { ActivityEntry } from "./activity-log.ts";
 import { approvalRequestText } from "./approval.ts";
 import type { ApprovalStore } from "./approval-store.ts";
+import { type AskedPost, type AskedStore, githubRefs } from "./asked-store.ts";
 import type { DiscordApi } from "./discord-rest.ts";
 import type { Ledger, Pending } from "./guard/ledger.ts";
 import {
@@ -31,7 +32,12 @@ import {
 import type { RunKind } from "./standup-timer.ts";
 import { buttonMessage } from "./system.ts";
 
-export type Decision = { title: string; body: string };
+export type Decision = {
+	title: string;
+	body: string;
+	/** 前に聞いた投稿の続きなら、その投稿。 */
+	threadId?: string;
+};
 
 /** 見張りの新着を書く投稿（無ければ仕事チャンネル）と、書く名義のパートナー。 */
 export type WatchTarget = { threadId: string | null; partner: string };
@@ -48,6 +54,7 @@ const reportSchema = v.object({
 		v.object({
 			title: v.pipe(v.string(), v.trim(), v.nonEmpty()),
 			body: v.pipe(v.string(), v.trim(), v.nonEmpty()),
+			thread_id: v.nullish(v.string()),
 		}),
 	),
 	notices: v.optional(
@@ -86,6 +93,7 @@ export const parseReport = (text: string): SeatReport | null => {
 					? `${d.title.slice(0, STANDUP_TITLE_LIMIT)}…`
 					: d.title,
 			body: d.body,
+			...(d.thread_id ? { threadId: d.thread_id } : {}),
 		})),
 		notices: parsed.output.notices.map((n) =>
 			typeof n === "string"
@@ -107,6 +115,10 @@ export type StandupDeps = {
 	/** 投稿で判断を待つ持ち主。投稿の最初の発言でメンションして通知する。 */
 	ownerUserId: string;
 	approvals: ApprovalStore;
+	/** 前の回までに立てた、決めてほしいことの投稿。 */
+	asked: AskedStore;
+	/** その投稿を受け持つ席があるか。 */
+	hasSeat: (threadId: string) => boolean;
 	ledger: Ledger;
 	workForumChannelId: string;
 	/** 見張りの知らせを書くチャンネル。 */
@@ -132,8 +144,86 @@ export type StandupDeps = {
 const NOTICE_RETRY_MS = [10_000, 60_000];
 
 const DECIDE_TAG = "決めてほしい";
+const DONE_TAG = "完了";
+/** これより長く返事の無い投稿は忘れ、まだ要る件なら新しい投稿で聞き直す。 */
+const ASKED_KEEP_MS = 30 * 24 * 60 * 60_000;
 
-export type StandupReport = { posted: string[]; failed: number };
+/** posted は新しく立てた投稿、updated は続きを書いた前の投稿。 */
+export type StandupReport = {
+	posted: string[];
+	updated: string[];
+	failed: number;
+};
+
+/** まだ片付いていない、前に聞いた投稿。inHand なら席が対応している。 */
+export type OpenPost = AskedPost & { threadId: string; inHand: boolean };
+
+/** 前に聞いた投稿のうち片付いていないものを返す。完了したもの、消されたもの、古いものは忘れる。 */
+export const openPosts = async (
+	deps: Pick<
+		StandupDeps,
+		"asked" | "discord" | "hasSeat" | "now" | "workForumChannelId"
+	>,
+): Promise<OpenPost[]> => {
+	const entries = [...deps.asked.all()];
+	if (entries.length === 0) return [];
+	const now = (deps.now ?? (() => new Date()))();
+	const forum = await deps.discord.getChannel(deps.workForumChannelId);
+	const doneTag = forum.ok
+		? forum.value.availableTags.find((t) => t.name === DONE_TAG)?.id
+		: undefined;
+	const settled = async (threadId: string, post: AskedPost) => {
+		if (now.getTime() - post.askedAt.getTime() > ASKED_KEEP_MS) return true;
+		const thread = await deps.discord.getChannel(threadId);
+		if (thread.ok)
+			return (
+				doneTag !== undefined && thread.value.appliedTagIds.includes(doneTag)
+			);
+		const exists = await deps.discord.threadExists(threadId);
+		return exists.ok && !exists.value;
+	};
+	const checked = await Promise.all(
+		entries.map(async ([threadId, post]) => ({
+			threadId,
+			post,
+			gone: await settled(threadId, post),
+		})),
+	);
+	const open: OpenPost[] = [];
+	for (const { threadId, post, gone } of checked) {
+		if (gone) await deps.asked.delete(threadId);
+		else open.push({ ...post, threadId, inHand: deps.hasSeat(threadId) });
+	}
+	return open;
+};
+
+/** 席に渡す、前に聞いた投稿。 */
+export const askedForSeat = (posts: readonly OpenPost[]) =>
+	posts.map((p) => ({
+		thread_id: p.threadId,
+		title: p.title,
+		body: p.body,
+		asked_at: p.askedAt,
+		status: p.inHand ? "席が対応中" : "返事待ち",
+	}));
+
+/**
+ * 同じ件を前に聞いた投稿を探す。席が thread_id を付け忘れても、件名か PR の重なりで見分ける。
+ * 関係する PR に触れただけの別の件を混ぜないよう、半分より多く重なるものに限る。
+ */
+const samePost = (
+	d: Decision,
+	refs: readonly string[],
+	open: readonly OpenPost[],
+): OpenPost | undefined => {
+	const named = open.find((p) => p.threadId === d.threadId);
+	if (named) return named;
+	const titled = open.find((p) => p.title === d.title);
+	if (titled) return titled;
+	const shared = (p: OpenPost) => refs.filter((r) => p.refs.includes(r)).length;
+	const [best] = [...open].sort((a, b) => shared(b) - shared(a));
+	return best && shared(best) * 2 > refs.length ? best : undefined;
+};
 
 const RUN_NAME: Record<RunKind, string> = {
 	standup: "朝会",
@@ -160,7 +250,11 @@ const voiceOf = (
 		: { partner: "yukarin", discord: deps.discord };
 };
 
-/** 決めてほしいこと 1 件ごとに仕事フォーラムへ投稿する。投稿への返事は、その投稿の新しい席が受ける。 */
+/**
+ * 決めてほしいこと 1 件ごとに仕事フォーラムへ投稿する。投稿への返事は、その投稿の新しい席が受ける。
+ * 前に聞いて片付いていない件は、新しい投稿を立てずにその投稿に続きを書く。返事で立つ席はその投稿のやりとりをすべて読む。
+ * 席が対応中の投稿には書かない。動いている席には、受付が書いた続きが渡らない。
+ */
 export const postDecisions = async (
 	deps: StandupDeps,
 	decisions: readonly Decision[],
@@ -170,7 +264,7 @@ export const postDecisions = async (
 ): Promise<StandupReport> => {
 	const log = deps.logger;
 	const now = (deps.now ?? (() => new Date()))();
-	const report: StandupReport = { posted: [], failed: 0 };
+	const report: StandupReport = { posted: [], updated: [], failed: 0 };
 	if (decisions.length === 0 && blocked.length === 0) return report;
 	const voice = voiceOf(deps, partner);
 
@@ -224,7 +318,57 @@ export const postDecisions = async (
 		};
 	};
 
-	for (const d of decisions) await post(d);
+	const open = decisions.length > 0 ? await openPosts(deps) : [];
+	for (const d of decisions) {
+		const refs = githubRefs(`${d.title}\n${d.body}`);
+		const before = samePost(d, refs, open);
+		if (before === undefined) {
+			const posted = await post(d);
+			if (posted === null) continue;
+			await deps.asked.set(posted.threadId, {
+				title: d.title,
+				body: d.body,
+				refs,
+				askedAt: now,
+				partner: voice.partner,
+			});
+			continue;
+		}
+		const { threadId } = before;
+		if (before.inHand || before.body === d.body) {
+			log.info("decision already asked", {
+				thread_id: threadId,
+				in_hand: before.inHand,
+			});
+			continue;
+		}
+		const sent = await voiceOf(deps, before.partner).discord.send(
+			threadId,
+			`<@${deps.ownerUserId}> ${d.body}${standupPostFooter(from)}`,
+			undefined,
+			[],
+			[],
+			[deps.ownerUserId],
+		);
+		if (!sent.ok) {
+			report.failed++;
+			log.error("standup update failed", {
+				thread_id: threadId,
+				error: sent.error.type,
+			});
+			continue;
+		}
+		report.updated.push(threadId);
+		before.body = d.body;
+		before.refs = [...new Set([...before.refs, ...refs])];
+		await deps.asked.set(threadId, {
+			title: before.title,
+			body: before.body,
+			refs: before.refs,
+			askedAt: now,
+			partner: before.partner,
+		});
+	}
 
 	if (blocked.length > 0) {
 		const title = `${RUN_NAME[kind]}で止めた操作`;
@@ -348,6 +492,7 @@ export const startStandup = async (input: {
 	const due = dueWatches(materials);
 	rememberThreads(deps, due);
 	const watches = due.map(forSeat);
+	const asked = async () => askedForSeat(await openPosts(deps));
 
 	if (kind === "patrol") {
 		// 初めての回は前の回が無く、全部が新着に見える。朝会で見る分を二度投稿しないよう、覚えるだけにする
@@ -362,6 +507,7 @@ export const startStandup = async (input: {
 				now,
 				materials: toModelJson({
 					changes: seen,
+					asked: await asked(),
 					due_watches: watches,
 					memory: memoryForSeat(materials.memory),
 					mac_state: materials.mac_state,
@@ -397,6 +543,7 @@ export const startStandup = async (input: {
 				...materials,
 				memory: memoryForSeat(materials.memory),
 				watches: undefined,
+				asked: await asked(),
 				due_watches: watches,
 			}),
 		}),
@@ -496,6 +643,11 @@ export const finishStandup = async (
 		blocked.length === 0
 	) {
 		const from = runLabel(kind, (deps.now ?? (() => new Date()))());
+		const waiting = (await openPosts(deps)).filter((p) => !p.inHand);
+		const reminder =
+			waiting.length > 0
+				? `返事待ちの投稿が ${waiting.length} 件あります: ${waiting.map((p) => `<#${p.threadId}>`).join(" ")}`
+				: "";
 		await sendNotice(
 			deps,
 			voiceOf(deps, partner).discord,
@@ -503,7 +655,8 @@ export const finishStandup = async (
 			[
 				parsed === null
 					? `${from}の報告を読めませんでした。`
-					: `${from}の席から、決めてほしいことはありません。`,
+					: `${from}の席から、${reminder ? "新しく" : ""}決めてほしいことはありません。`,
+				...(reminder ? [reminder] : []),
 			],
 		);
 	}

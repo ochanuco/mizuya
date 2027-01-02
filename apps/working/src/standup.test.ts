@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ActivityEntry } from "./activity-log.ts";
+import { openAskedStore } from "./asked-store.ts";
 import type { ExecResult } from "./exec.ts";
 import { err, externalServiceUnavailable } from "./lib/core.ts";
 import { silentLogger } from "./logger.ts";
@@ -84,7 +85,9 @@ const decisionsReply = (n: number) =>
 		})),
 	})}\n\`\`\``;
 
-const setup = () => {
+const setup = async () => {
+	const asked = await openAskedStore(tempDir());
+	const inHand = new Set<string>();
 	const discord = fakeDiscord();
 	const system = fakeDiscord();
 	const approvals = memoryApprovals();
@@ -95,6 +98,8 @@ const setup = () => {
 		system: system.api,
 		ownerUserId: OWNER,
 		approvals,
+		asked,
+		hasSeat: (id: string) => inHand.has(id),
 		ledger,
 		workForumChannelId: FORUM,
 		workTextChannelId: TEXT,
@@ -104,12 +109,21 @@ const setup = () => {
 		now: () => NOW,
 		logger: silentLogger,
 	};
-	return { deps, discord, system, approvals, ledger, activity };
+	return {
+		deps,
+		discord,
+		system,
+		approvals,
+		ledger,
+		activity,
+		asked,
+		inHand,
+	};
 };
 
 describe("startStandup", () => {
 	it("材料を JST の書式にした spec で朝会の席を作る", async () => {
-		const t = setup();
+		const t = await setup();
 		const start = vi.fn(async (_spec: string) => "standup-1");
 		await startStandup({
 			deps: t.deps,
@@ -133,7 +147,7 @@ describe("startStandup", () => {
 			created_at: "2026-11-05 21:00 JST",
 		};
 		await startStandup({
-			deps: setup().deps,
+			deps: (await setup()).deps,
 			kind: "standup",
 			store: memoryStore(),
 			gather: async () => ({ ...materials(), goals: [goal] }),
@@ -145,7 +159,7 @@ describe("startStandup", () => {
 	});
 
 	it("ログインの期限が近ければ、席の返事を待たずに 1 件立てる", async () => {
-		const t = setup();
+		const t = await setup();
 		await startStandup({
 			deps: t.deps,
 			kind: "standup",
@@ -163,13 +177,13 @@ describe("startStandup", () => {
 });
 
 describe("startStandup の見回り", () => {
-	const patrol = (
+	const patrol = async (
 		store: PatrolStore,
 		github: Partial<StandupMaterials["github"]>,
 		start = vi.fn(async (_spec: string, _kind: string) => "patrol-1"),
 	) =>
 		startStandup({
-			deps: setup().deps,
+			deps: (await setup()).deps,
 			kind: "patrol",
 			store,
 			gather: async () =>
@@ -198,7 +212,7 @@ describe("startStandup の見回り", () => {
 	it("新しく落ちた PR だけを材料にして席を立て、ログインの期限は投稿しない", async () => {
 		const store = memoryStore();
 		await patrol(store, { failing_prs: [failingPr(1)] });
-		const t = setup();
+		const t = await setup();
 		const start = vi.fn(async (_spec: string, _kind: string) => "patrol-1");
 		await startStandup({
 			deps: t.deps,
@@ -234,7 +248,7 @@ describe("startStandup の見回り", () => {
 		};
 		const start = vi.fn(async (_spec: string, _kind: string) => "patrol-1");
 		await startStandup({
-			deps: setup().deps,
+			deps: (await setup()).deps,
 			kind: "patrol",
 			store,
 			gather: async () => ({ ...materials(), goals: [goal] }),
@@ -266,7 +280,7 @@ describe("startStandup の見回り", () => {
 			if (!first) await patrol(store, {});
 			const start = vi.fn(async (_spec: string, _kind: string) => "patrol-1");
 			await startStandup({
-				deps: setup().deps,
+				deps: (await setup()).deps,
 				kind: "patrol",
 				store,
 				gather: async () => ({
@@ -290,7 +304,7 @@ describe("startStandup の見回り", () => {
 	});
 
 	it("見張りの新着は、その見張りを頼まれた投稿に書く", async () => {
-		const t = setup();
+		const t = await setup();
 		const deps = { ...t.deps, watchThreads: new Map<string, WatchTarget>() };
 		const store = memoryStore();
 		await patrol(store, {});
@@ -326,7 +340,7 @@ describe("startStandup の見回り", () => {
 		await patrol(store, {});
 		const start = vi.fn(async (_spec: string, _kind: string) => "patrol-1");
 		const id = await startStandup({
-			deps: setup().deps,
+			deps: (await setup()).deps,
 			kind: "patrol",
 			store,
 			gather: async () => ({ ...materials(), watches: [watch("w2", false)] }),
@@ -355,7 +369,7 @@ describe("startStandup の見回り", () => {
 
 describe("finishStandup", () => {
 	it("決めてほしいことが 0 件の朝会は、投稿を立てずに仕事チャンネルに 1 行書く", async () => {
-		const t = setup();
+		const t = await setup();
 		const r = await finishStandup(t.deps, decisionsReply(0), []);
 		expect(r.posted).toEqual([]);
 		expect(t.discord.api.createForumPost).not.toHaveBeenCalled();
@@ -365,7 +379,7 @@ describe("finishStandup", () => {
 	});
 
 	it("決めてほしいのタグに絵文字があれば、件名の頭にも付ける", async () => {
-		const t = setup();
+		const t = await setup();
 		const forum = t.discord.channels.get(FORUM);
 		if (!forum) throw new Error("no forum");
 		t.discord.channels.set(FORUM, { ...forum, availableTags: EMOJI_TAGS });
@@ -374,7 +388,7 @@ describe("finishStandup", () => {
 	});
 
 	it("N 件なら N 投稿を立ててタグを決めてほしいにする", async () => {
-		const t = setup();
+		const t = await setup();
 		const r = await finishStandup(t.deps, decisionsReply(3), []);
 		expect(r.posted).toEqual(["thread1", "thread2", "thread3"]);
 		expect(t.discord.sentTo(TEXT)).toEqual([]);
@@ -394,7 +408,7 @@ describe("finishStandup", () => {
 	});
 
 	it("読めない返事の朝会は、投稿を立てずに読めなかったと書く", async () => {
-		const t = setup();
+		const t = await setup();
 		const r = await finishStandup(t.deps, "決めてほしいことはありません", []);
 		expect(r.posted).toEqual([]);
 		expect(t.discord.sentTo(TEXT)).toEqual([
@@ -403,7 +417,7 @@ describe("finishStandup", () => {
 	});
 
 	it("hook が止めた操作は 1 投稿にまとめ、許可を待つ", async () => {
-		const t = setup();
+		const t = await setup();
 		const op = { tool: "Bash", target: "gh pr merge 3" };
 		const r = await finishStandup(t.deps, decisionsReply(0), [
 			{ operation: op, reason: "gh pr merge" },
@@ -423,7 +437,7 @@ describe("finishStandup", () => {
 	});
 
 	it("見張りの新着は仕事チャンネルに 1 件 1 行で書き、投稿は立てない", async () => {
-		const t = setup();
+		const t = await setup();
 		await finishStandup(
 			t.deps,
 			'```json\n{"decisions": [], "notices": ["RTX3090 の中古が A 店に 89,800 円で出ていました https://shop.example/gpu/2", "B 店にも 92,000 円で https://b.example/3"]}\n```',
@@ -437,7 +451,7 @@ describe("finishStandup", () => {
 	});
 
 	it("見張りの新着が書けなければ、間をおいてやり直す", async () => {
-		const t = setup();
+		const t = await setup();
 		const send = t.deps.discord.send;
 		let failures = 2;
 		const waits: number[] = [];
@@ -467,7 +481,7 @@ describe("finishStandup", () => {
 	});
 
 	it("新着が無ければ仕事チャンネルにも書かない", async () => {
-		const t = setup();
+		const t = await setup();
 		await finishStandup(
 			t.deps,
 			'```json\n{"decisions": []}\n```',
@@ -478,7 +492,7 @@ describe("finishStandup", () => {
 	});
 
 	it("GitHub の知らせの席が止められた操作も、道具の名前だけを活動ログに残す", async () => {
-		const t = setup();
+		const t = await setup();
 		await finishStandup(
 			t.deps,
 			decisionsReply(0),
@@ -498,7 +512,7 @@ describe("finishStandup", () => {
 	});
 
 	it("見回りの投稿は時刻で、止めた操作の件名も見回りにする", async () => {
-		const t = setup();
+		const t = await setup();
 		await finishStandup(
 			t.deps,
 			decisionsReply(1),
@@ -507,6 +521,125 @@ describe("finishStandup", () => {
 		);
 		expect(t.discord.posts[0]?.content).toContain("09:00 の見回りから");
 		expect(t.discord.posts[1]?.name).toBe("見回りで止めた操作");
+	});
+});
+
+describe("前に聞いた投稿", () => {
+	const reply = (...decisions: object[]) =>
+		`\`\`\`json\n${JSON.stringify({ decisions })}\n\`\`\``;
+	const pr = (n: number) => `https://github.com/ochanuco/yunomi/pull/${n}`;
+	const first = { title: "PR をマージするか", body: `決めてください ${pr(1)}` };
+	const again = { title: "まだ残っています", body: `衝突しました ${pr(1)}` };
+	const askFirst = async () => {
+		const t = await setup();
+		await finishStandup(t.deps, reply(first), []);
+		return t;
+	};
+
+	it("翌日の朝会が同じ PR を別の件名で返しても、投稿を立てずに前の投稿に続きを書く", async () => {
+		const t = await askFirst();
+		const r = await finishStandup(t.deps, reply(again), []);
+		expect(r).toMatchObject({ posted: [], updated: ["thread1"] });
+		expect(t.discord.posts).toHaveLength(1);
+		expect(t.discord.sent.at(-1)).toMatchObject({
+			channelId: "thread1",
+			notify: [OWNER],
+		});
+		expect(t.discord.sentTo("thread1")[0]).toContain("衝突しました");
+	});
+
+	it("席が thread_id を付けたら、PR が書かれていなくてもその投稿に書く", async () => {
+		const t = await askFirst();
+		const r = await finishStandup(
+			t.deps,
+			reply({ title: "別", body: "続き", thread_id: "thread1" }),
+			[],
+		);
+		expect(r).toMatchObject({ posted: [], updated: ["thread1"] });
+	});
+
+	it("同じ本文の繰り返しと、席が対応中の件は何も書かない", async () => {
+		const t = await askFirst();
+		const same = await finishStandup(t.deps, reply(first), []);
+		t.inHand.add("thread1");
+		const busy = await finishStandup(t.deps, reply(again), []);
+		for (const r of [same, busy])
+			expect(r).toMatchObject({ posted: [], updated: [], failed: 0 });
+		expect(t.discord.sentTo("thread1")).toEqual([]);
+	});
+
+	it("PR の重なりが半分以下の件は、新しい投稿を立てる", async () => {
+		const t = await askFirst();
+		const r = await finishStandup(
+			t.deps,
+			reply({ title: "別の件", body: `${pr(2)}（${pr(1)} の後）` }),
+			[],
+		);
+		expect(r.posted).toEqual(["thread2"]);
+	});
+
+	it.each([
+		[
+			"完了した",
+			(t: Awaited<ReturnType<typeof setup>>) => {
+				const ch = t.discord.channels.get("thread1");
+				if (ch)
+					t.discord.channels.set("thread1", {
+						...ch,
+						appliedTagIds: ["tag-done"],
+					});
+			},
+		],
+		[
+			"消された",
+			(t: Awaited<ReturnType<typeof setup>>) => {
+				t.discord.channels.delete("thread1");
+			},
+		],
+	])("%s投稿は忘れ、同じ PR でも新しい投稿を立てる", async (_, close) => {
+		const t = await askFirst();
+		close(t);
+		const r = await finishStandup(t.deps, reply(again), []);
+		expect(r.posted).toEqual(["thread2"]);
+		expect([...t.asked.all().keys()]).toEqual(["thread2"]);
+	});
+
+	it("Discord に確かめられない投稿は、片付いていないと見る", async () => {
+		const t = await askFirst();
+		t.discord.channels.delete("thread1");
+		t.discord.unreachable.add("thread1");
+		const r = await finishStandup(t.deps, reply(again), []);
+		expect(r.posted).toEqual([]);
+	});
+
+	it("朝会の席に渡し、新しい件が無い日は返事待ちの投稿を 1 行で知らせる", async () => {
+		const t = await askFirst();
+		const start = vi.fn(async (_spec: string) => "standup-1");
+		await startStandup({
+			deps: t.deps,
+			kind: "standup",
+			store: memoryStore(),
+			gather: async () => materials(),
+			start,
+		});
+		expect(start.mock.calls[0]?.[0]).toContain('"thread_id":"thread1"');
+		await finishStandup(t.deps, reply(), []);
+		expect(t.discord.sentTo(TEXT)).toEqual([
+			"2026-11-05 の朝会の席から、新しく決めてほしいことはありません。\n返事待ちの投稿が 1 件あります: <#thread1>",
+		]);
+	});
+
+	it("受付を作り直しても覚えている", async () => {
+		const dir = tempDir();
+		const post = {
+			title: "t",
+			body: "b",
+			refs: ["ochanuco/yunomi#1"],
+			askedAt: NOW,
+			partner: "yukarin",
+		};
+		await (await openAskedStore(dir)).set("thread1", post);
+		expect((await openAskedStore(dir)).all().get("thread1")).toEqual(post);
 	});
 });
 
@@ -916,7 +1049,7 @@ describe("startWatch", () => {
 	});
 
 	it("due でなくても、その見張り 1 件だけを渡して見張りの席を立てる", async () => {
-		const t = setup();
+		const t = await setup();
 		const deps = { ...t.deps, watchThreads: new Map<string, WatchTarget>() };
 		const read = vi.fn(async (_partner: string) => [
 			watch("w1"),
@@ -948,7 +1081,7 @@ describe("startWatch", () => {
 			async (_spec: string, _kind: string, _partner: string) => "watch-1",
 		);
 		await startWatch({
-			deps: setup().deps,
+			deps: (await setup()).deps,
 			partner: "akarin",
 			watchId: "w1",
 			read: async () => [watch("w1")],
@@ -958,7 +1091,7 @@ describe("startWatch", () => {
 	});
 
 	it("見張りの新着と決めてほしいことは、持ち主の bot で書き、投稿の担当にする", async () => {
-		const t = setup();
+		const t = await setup();
 		const akarin = fakeDiscord();
 		const assigned: [string, string][] = [];
 		const deps = {
@@ -992,7 +1125,7 @@ describe("startWatch", () => {
 	});
 
 	it("持ち主の bot が無ければ Yukarin の bot で書き、担当は決めない", async () => {
-		const t = setup();
+		const t = await setup();
 		const assign = vi.fn(async () => {});
 		const deps = { ...t.deps, assign };
 		await finishStandup(deps, decisionsReply(1), [], "watch", "akarin");
@@ -1008,7 +1141,7 @@ describe("startWatch", () => {
 		]) {
 			expect(
 				await startWatch({
-					deps: setup().deps,
+					deps: (await setup()).deps,
 					partner: "yukarin",
 					watchId: "w9",
 					read,
@@ -1020,7 +1153,7 @@ describe("startWatch", () => {
 	});
 
 	it("見張りの報告の投稿には見張りの回と付ける", async () => {
-		const t = setup();
+		const t = await setup();
 		await finishStandup(t.deps, decisionsReply(1), [], "watch");
 		expect(t.discord.posts[0]?.content).toContain("の見張りから");
 	});

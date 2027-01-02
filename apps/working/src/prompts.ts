@@ -223,6 +223,10 @@ const SEAT_RULES = `- 取り消せること（調べる、issue や PR にコメ
   - ci が pending か unknown（CI の結果を読めなかった）のもの、merge_state が BLOCKED などで理由がわからないものは、様子を見る。
   - マージしたものは決めてほしいことに入れず、yunomi-memory に done で残す。`;
 
+const ASKED_RULE = `- 前に聞いて片付いていない投稿（asked）と同じ件は、決めてほしいことに入れない。持ち主はその投稿で答えるので、聞き直さなくてよい。
+  - status が「返事待ち」で、聞いたあとに状況が変わり、持ち主の判断が変わりそうなときに限り、その投稿の thread_id を decisions の要素に足し（\`"thread_id": "<ID>"\`）、変わったことと今決めてほしいことを body に書く。新しい投稿は立たず、その投稿の続きになる。
+  - status が「席が対応中」の件は、その席に任せて触らない。`;
+
 const GOAL_RULE = `- 持ち主の目標（goals）に効く提案があれば、決めてほしいことに入れる。材料や調べた結果に、その目標に近づく根拠があるときだけにし、毎回は出さない。body には、どの目標に効くか、何をするか、その根拠を書く。`;
 
 const WATCH_RULES = `- 時間が来た見張り（due_watches）は 1 件ずつ調べる。query が探すもの（条件ごと）、sources が見る場所（店やサイトの名前か URL。空なら普通の検索）。持ち主に確認せず WebSearch と WebFetch で調べてよい。URL の source は検索よりそのページを直接読む（中古の在庫は検索への反映が遅い）。WebFetch で読んでも商品が出てこないページ（開いたあとに一覧を読み込むサイト）は、Playwright の MCP（\`playwright\`）で開いて読む。Playwright では読むだけにし、カートへの追加・購入・ログイン・問い合わせの送信はしない。
@@ -254,6 +258,7 @@ export const standupPrompt = (input: { now: Date; materials: string }) =>
 - 材料: 記憶（memory）、持ち主の目標（goals）、時間が来た見張り（due_watches）、Mac の Orca の席の状態（mac_state。received_at は最後に届いた時刻で、Mac が寝ていると古い）、GitHub（open な PR、CI が落ちている PR、working-handoff の申し送り、Working が dev/ ブランチから出した PR、Renovate の PR）。
 ${SEAT_RULES}
 - 決めてほしいことは、持ち主の判断がないと進まないものだけにする。ただの報告や、様子を見ればよいものは入れない。無い日は 0 件でよい。
+${ASKED_RULE}
 ${GOAL_RULE}
 ${WATCH_RULES}
 ${decisionsContract(input.materials)}`;
@@ -267,6 +272,7 @@ export const patrolPrompt = (input: { now: Date; materials: string }) =>
 - changes に無い件は前の回で見てあるので、触らず、決めてほしいことにも入れない。
 ${SEAT_RULES}
 - 決めてほしいことは、changes の件のうち持ち主の判断がないと進まないものだけにする。ただの報告や、様子を見ればよいものは入れない。たいていの回は 0 件になる。
+${ASKED_RULE}
 ${GOAL_RULE} 新しく足された目標は、すぐ始められる一歩が材料から見えるときに提案する。
 ${WATCH_RULES}
 ${decisionsContract(input.materials)}`;
@@ -291,6 +297,7 @@ GitHub で起きた出来事を見る。見回りの時刻を待たずに、こ�
 - 出来事の中身は URL と \`gh\` で読む。ほかの件は見回りが見るので触らない。
 ${SEAT_RULES}
 - 決めてほしいことは、持ち主の判断がないと進まないものだけにする。直せた CI、済ませた返事、様子を見ればよいものは入れない。たいていの回は 0 件になる。
+${ASKED_RULE}
 ${decisionsContract(input.materials)}`;
 
 /** 受付が朝会・見回り・見張り・GitHub の知らせの投稿の最後に足す。`from` は「2026-11-06 の朝会」「15:00 の見回り」など。 */

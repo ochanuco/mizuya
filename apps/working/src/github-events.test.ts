@@ -121,6 +121,7 @@ describe("runGithubEvents", () => {
 					return `${kind}-${specs.length}`;
 				},
 				readMemory,
+				readAsked: async () => [{ thread_id: "asked-1" }],
 				seatBranches: async () => seatBranches,
 				now: () => new Date("2026-11-06T06:00:00Z"),
 				logger: silentLogger,
@@ -210,6 +211,7 @@ describe("runGithubEvents", () => {
 			},
 		);
 		expect(readMemory).toHaveBeenCalledTimes(1);
+		expect(specs[0]).toContain("asked-1");
 		for (const spec of specs) {
 			expect(spec).toContain("oci01 の容量不足は知らせない");
 			expect(spec).not.toContain("w1");

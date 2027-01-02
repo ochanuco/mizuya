@@ -10,6 +10,7 @@ import {
 } from "./activity-log.ts";
 import { createLabelSeatPulls } from "./actor-label.ts";
 import { openApprovalStore } from "./approval-store.ts";
+import { openAskedStore } from "./asked-store.ts";
 import {
 	createAttachmentCollector,
 	createChimeraImages,
@@ -61,7 +62,9 @@ import { openSeatStore } from "./seat-store.ts";
 import { createSeatWorktrees } from "./seat-worktree.ts";
 import { createHealthServer } from "./server.ts";
 import {
+	askedForSeat,
 	finishStandup,
+	openPosts,
 	startStandup,
 	startWatch,
 	type WatchTarget,
@@ -257,6 +260,7 @@ const engine: SeatEngine & { close: () => Promise<void> } = createRexEngine({
 });
 const seats = await openSeatStore(cfg.stateDir);
 const approvals = await openApprovalStore(cfg.stateDir);
+const asked = await openAskedStore(cfg.stateDir);
 const ledger = createLedger(guardDirOf(cfg.stateDir));
 const macState = openMacStateStore(cfg.stateDir);
 const patrolStore = openPatrolStore(cfg.stateDir);
@@ -266,6 +270,8 @@ const standupDeps = {
 	system,
 	ownerUserId: cfg.ownerDiscordUserId,
 	approvals,
+	asked,
+	hasSeat: (threadId: string) => seats.get(threadId) !== null,
 	ledger,
 	workForumChannelId: cfg.workForumChannelId,
 	workTextChannelId: cfg.workTextChannelId,
@@ -729,6 +735,8 @@ const githubEvents = cfg.standup.enabled
 										)
 									).flat(),
 								readMemory: () => readMemory(memoryDeps),
+								readAsked: async () =>
+									askedForSeat(await openPosts(standupDeps)),
 								logger,
 							},
 							events,
