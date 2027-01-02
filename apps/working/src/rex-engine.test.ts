@@ -128,9 +128,13 @@ const userLine = (text: string) => ({
 	type: "user",
 	message: { role: "user", content: text },
 });
-const replyLine = (text: string) => ({
+const replyLine = (text: string, stopReason = "end_turn") => ({
 	type: "assistant",
-	message: { role: "assistant", content: [{ type: "text", text }] },
+	message: {
+		role: "assistant",
+		stop_reason: stopReason,
+		content: [{ type: "text", text }],
+	},
 });
 
 const engines: { close: () => Promise<void> }[] = [];
@@ -338,6 +342,53 @@ describe("createRexEngine", () => {
 		);
 		expect(await nextMessages(engine)).toMatchObject([
 			{ type: "worker_done", body: "遅れて書けました" },
+		]);
+	});
+
+	it("途中の発言まで書かれた記録は、最後の返事が書き出されるまで読み直す", async () => {
+		const { engine, rex, claudeConfigDir } = setup({ replyWaitMs: 1_500 });
+		await engine.start();
+		await engine.startSeat({
+			name: "seat-4c",
+			title: "t",
+			spec: "s",
+			agent: "claude",
+		});
+		const pane = rex.panes[0] as Pane;
+		appendClaude(claudeConfigDir, pane.cwd, "sid-4c", [
+			userLine("s"),
+			replyLine("新着なしです", "tool_use"),
+		]);
+		pane.status = status("done", later());
+		setTimeout(
+			() =>
+				appendClaude(claudeConfigDir, pane.cwd, "sid-4c", [
+					replyLine("最後の返事"),
+				]),
+			600,
+		);
+		expect(await nextMessages(engine)).toMatchObject([
+			{ type: "worker_done", body: "最後の返事" },
+		]);
+	});
+
+	it("待っても最後の返事が書かれなければ、途中の発言を返事として届ける", async () => {
+		const { engine, rex, claudeConfigDir } = setup();
+		await engine.start();
+		await engine.startSeat({
+			name: "seat-4d",
+			title: "t",
+			spec: "s",
+			agent: "claude",
+		});
+		const pane = rex.panes[0] as Pane;
+		appendClaude(claudeConfigDir, pane.cwd, "sid-4d", [
+			userLine("s"),
+			replyLine("ここまで調べました", "tool_use"),
+		]);
+		pane.status = status("done", later());
+		expect(await nextMessages(engine)).toMatchObject([
+			{ type: "worker_done", body: "ここまで調べました" },
 		]);
 	});
 

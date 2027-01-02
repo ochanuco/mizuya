@@ -7,6 +7,9 @@ const CODEX_LOOKBACK_MS = 30 * 24 * 60 * 60_000;
 /** 席の agent の会話の記録。行数は、送った時点でどこまで書かれていたかの印にする。 */
 export type Transcript = { path: string; sessionId: string; lines: number };
 
+/** 記録から読んだ返事。settled でなければ、ターンの最後の返事がまだ記録に書かれていない。 */
+export type Reply = { text: string; settled: boolean };
+
 const parse = (line: string): Record<string, unknown> | null => {
 	try {
 		const v = JSON.parse(line) as unknown;
@@ -37,29 +40,36 @@ const isPrompt = (e: Record<string, unknown>) => {
 /**
  * Claude の記録の from 行目より後で、最初に打たれた言葉に続く返事（最後の assistant の text）を返す。
  * subagent の記録（isSidechain）は返事に数えない。返事が無ければ空。
+ * stop_reason が tool_use の発言はツールを呼ぶ前の途中の言葉で、続きがある。
  */
-export const claudeReplyAfter = (text: string, from: number): string => {
+export const claudeReplyAfter = (text: string, from: number): Reply => {
 	const entries = linesOf(text)
 		.slice(from)
 		.map(parse)
 		.filter((e) => e !== null);
 	const start = entries.findIndex(isPrompt);
-	if (start < 0) return "";
-	let reply = "";
+	if (start < 0) return { text: "", settled: false };
+	const reply: Reply = { text: "", settled: false };
 	for (const e of entries.slice(start + 1)) {
 		if (e.type !== "assistant" || e.isSidechain === true) continue;
-		const content = (e.message as { content?: unknown } | undefined)?.content;
-		if (!Array.isArray(content)) continue;
-		for (const b of content as Block[]) {
-			if (b.type === "text" && typeof b.text === "string" && b.text.trim())
-				reply = b.text;
+		const message = e.message as
+			| { content?: unknown; stop_reason?: unknown }
+			| undefined;
+		const midTurn = message?.stop_reason === "tool_use";
+		if (midTurn) reply.settled = false;
+		if (!Array.isArray(message?.content)) continue;
+		for (const b of message.content as Block[]) {
+			if (b.type === "text" && typeof b.text === "string" && b.text.trim()) {
+				reply.text = b.text;
+				reply.settled = !midTurn;
+			}
 		}
 	}
 	return reply;
 };
 
 /** Codex の rollout の from 行目より後で、最後に終わったターンの返事を返す。無ければ空。 */
-export const codexReplyAfter = (text: string, from: number): string => {
+export const codexReplyAfter = (text: string, from: number): Reply => {
 	let reply = "";
 	for (const line of linesOf(text).slice(from)) {
 		const e = parse(line);
@@ -71,7 +81,7 @@ export const codexReplyAfter = (text: string, from: number): string => {
 				typeof p.last_agent_message === "string" ? p.last_agent_message : "";
 		}
 	}
-	return reply;
+	return { text: reply, settled: reply.trim() !== "" };
 };
 
 /** Claude が会話の記録を置く場所。作業場所の英数字以外を - にした名前のディレクトリに入る。 */
@@ -154,7 +164,7 @@ export const replyAfter = async (
 	agent: SeatAgent,
 	path: string,
 	from: number,
-): Promise<string> => {
+): Promise<Reply> => {
 	const text = await readFile(path, "utf8").catch(() => "");
 	return agent === "claude"
 		? claudeReplyAfter(text, from)
