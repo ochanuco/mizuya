@@ -44,15 +44,65 @@ describe("claudeReplyAfter", () => {
 	];
 
 	it("印より後の最初の言葉に続く、最後の返事を返す。subagent の返事は数えない", () => {
-		expect(claudeReplyAfter(jsonl(lines), 2)).toBe("今の返事");
+		expect(claudeReplyAfter(jsonl(lines), 2)).toEqual({
+			text: "今の返事",
+			settled: true,
+		});
 	});
 
 	it("印より後に言葉が無ければ空", () => {
-		expect(claudeReplyAfter(jsonl(lines), 8)).toBe("");
+		expect(claudeReplyAfter(jsonl(lines), 8)).toEqual({
+			text: "",
+			settled: false,
+		});
 	});
 
 	it("言葉に続く返事が無ければ空", () => {
-		expect(claudeReplyAfter(jsonl(lines.slice(0, 6)), 2)).toBe("");
+		expect(claudeReplyAfter(jsonl(lines.slice(0, 6)), 2)).toEqual({
+			text: "",
+			settled: false,
+		});
+	});
+
+	it("ツールを呼ぶ前の発言で記録が切れていれば、最後の返事とは見ない", () => {
+		const turn = [
+			{ type: "user", message: { content: "今のターン" } },
+			{
+				type: "assistant",
+				message: {
+					stop_reason: "tool_use",
+					content: [{ type: "text", text: "新着なしです" }],
+				},
+			},
+			{
+				type: "assistant",
+				message: {
+					stop_reason: "tool_use",
+					content: [{ type: "tool_use", id: "t" }],
+				},
+			},
+			{
+				type: "user",
+				message: { content: [{ type: "tool_result", tool_use_id: "t" }] },
+			},
+			{
+				type: "assistant",
+				message: {
+					stop_reason: "end_turn",
+					content: [{ type: "text", text: "最後の返事" }],
+				},
+			},
+		];
+		for (const written of [2, 3, 4]) {
+			expect(claudeReplyAfter(jsonl(turn.slice(0, written)), 0)).toEqual({
+				text: "新着なしです",
+				settled: false,
+			});
+		}
+		expect(claudeReplyAfter(jsonl(turn), 0)).toEqual({
+			text: "最後の返事",
+			settled: true,
+		});
 	});
 });
 
@@ -71,8 +121,14 @@ describe("codexReplyAfter", () => {
 	];
 
 	it("印より後で最後に終わったターンの返事を返す", () => {
-		expect(codexReplyAfter(jsonl(lines), 2)).toBe("今");
-		expect(codexReplyAfter(jsonl(lines), 4)).toBe("");
+		expect(codexReplyAfter(jsonl(lines), 2)).toEqual({
+			text: "今",
+			settled: true,
+		});
+		expect(codexReplyAfter(jsonl(lines), 4)).toEqual({
+			text: "",
+			settled: false,
+		});
 	});
 });
 

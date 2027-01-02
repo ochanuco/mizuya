@@ -467,7 +467,10 @@ const sendNotice = async (
 	}
 };
 
-/** 朝会か見回りの席の報告を読み、決めてほしいことを回を受け持ったパートナーの名で投稿にし、見張りの新着を知らせる。 */
+/**
+ * 朝会か見回りの席の報告を読み、決めてほしいことを回を受け持ったパートナーの名で投稿にし、見張りの新着を知らせる。
+ * 朝会は投稿が無い日も 1 行書く。黙っていると、止まっているのと見分けがつかない。
+ */
 export const finishStandup = async (
 	deps: StandupDeps,
 	text: string,
@@ -487,6 +490,23 @@ export const finishStandup = async (
 		kind,
 		partner,
 	);
+	if (
+		kind === "standup" &&
+		(parsed?.decisions ?? []).length === 0 &&
+		blocked.length === 0
+	) {
+		const from = runLabel(kind, (deps.now ?? (() => new Date()))());
+		await sendNotice(
+			deps,
+			voiceOf(deps, partner).discord,
+			deps.workTextChannelId,
+			[
+				parsed === null
+					? `${from}の報告を読めませんでした。`
+					: `${from}の席から、決めてほしいことはありません。`,
+			],
+		);
+	}
 	deps.logger.info("standup done", {
 		kind,
 		decisions: (parsed?.decisions ?? []).length,

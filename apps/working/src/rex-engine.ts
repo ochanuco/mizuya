@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { findTranscript, replyAfter, type Transcript } from "./agent-reply.ts";
+import {
+	findTranscript,
+	type Reply,
+	replyAfter,
+	type Transcript,
+} from "./agent-reply.ts";
 import { err, ok, type Result } from "./lib/core.ts";
 import type { Logger } from "./logger.ts";
 import type { RexClient, RexPane, RexStatus } from "./rex.ts";
@@ -38,7 +43,7 @@ export type RexEngineOptions = {
 	pollMs?: number;
 	/** 許可を求めて止まったままこの時間がたったら、受付に知らせる。auto モードの判定の間も blocked になるので、すぐには知らせない。 */
 	permissionAfterMs?: number;
-	/** ターンが終わったのに返事が記録に無いとき、記録が書き出されるのをこの時間まで待つ。 */
+	/** ターンが終わったのに最後の返事が記録に無いとき、記録が書き出されるのをこの時間まで待つ。 */
 	replyWaitMs?: number;
 	now?: () => Date;
 };
@@ -339,32 +344,39 @@ export const createRexEngine = (
 
 	const readReply = async (
 		run: Run,
-	): Promise<{ text: string; found: Transcript | null }> => {
+	): Promise<{ reply: Reply; found: Transcript | null }> => {
 		let found: Transcript | null = null;
-		let text = "";
+		let reply: Reply = { text: "", settled: false };
 		if (run.mark !== null) {
-			text = await replyAfter(run.agent, run.mark.path, run.mark.lines);
+			reply = await replyAfter(run.agent, run.mark.path, run.mark.lines);
 		}
-		if (text.trim() === "") {
+		if (reply.text.trim() === "") {
 			found = await transcript(run, run.launchedAt);
 			// 前の記録の続きでなければ、新しい会話の記録を頭から読む
 			if (found && found.path !== run.mark?.path)
-				text = await replyAfter(run.agent, found.path, 0);
+				reply = await replyAfter(run.agent, found.path, 0);
 		}
-		return { text, found };
+		return { reply, found };
 	};
 
 	const finish = async (run: Run) => {
 		run.inFlight = false;
-		let { text, found } = await readReply(run);
-		// agent はペインに done を出してから会話の記録を書き出すことがあるので、空ならしばらく読み直す
+		let { reply, found } = await readReply(run);
+		// agent はペインに done を出してから会話の記録を書き出すことがあるので、最後の返事が無ければしばらく読み直す
 		for (
 			let waited = 0;
-			text.trim() === "" && waited < replyWaitMs;
+			!reply.settled && waited < replyWaitMs;
 			waited += REPLY_RETRY_MS
 		) {
 			await new Promise((r) => setTimeout(r, REPLY_RETRY_MS));
-			({ text, found } = await readReply(run));
+			({ reply, found } = await readReply(run));
+		}
+		const { text } = reply;
+		if (!reply.settled) {
+			log.warn("seat reply unsettled", {
+				terminal: run.terminal,
+				empty: text.trim() === "",
+			});
 		}
 		found ??= await transcript(run, run.launchedAt);
 		if (found)

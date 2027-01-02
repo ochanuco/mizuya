@@ -354,11 +354,14 @@ describe("startStandup の見回り", () => {
 });
 
 describe("finishStandup", () => {
-	it("決めてほしいことが 0 件なら何も投稿しない", async () => {
+	it("決めてほしいことが 0 件の朝会は、投稿を立てずに仕事チャンネルに 1 行書く", async () => {
 		const t = setup();
 		const r = await finishStandup(t.deps, decisionsReply(0), []);
 		expect(r.posted).toEqual([]);
 		expect(t.discord.api.createForumPost).not.toHaveBeenCalled();
+		expect(t.discord.sentTo(TEXT)).toEqual([
+			"2026-11-05 の朝会の席から、決めてほしいことはありません。",
+		]);
 	});
 
 	it("決めてほしいのタグに絵文字があれば、件名の頭にも付ける", async () => {
@@ -374,6 +377,7 @@ describe("finishStandup", () => {
 		const t = setup();
 		const r = await finishStandup(t.deps, decisionsReply(3), []);
 		expect(r.posted).toEqual(["thread1", "thread2", "thread3"]);
+		expect(t.discord.sentTo(TEXT)).toEqual([]);
 		expect(t.discord.posts.map((p) => p.name)).toEqual(["件1", "件2", "件3"]);
 		expect(t.discord.posts.every((p) => p.tagIds[0] === "tag-decide")).toBe(
 			true,
@@ -389,10 +393,13 @@ describe("finishStandup", () => {
 		});
 	});
 
-	it("読めない返事なら投稿しない", async () => {
+	it("読めない返事の朝会は、投稿を立てずに読めなかったと書く", async () => {
 		const t = setup();
 		const r = await finishStandup(t.deps, "決めてほしいことはありません", []);
 		expect(r.posted).toEqual([]);
+		expect(t.discord.sentTo(TEXT)).toEqual([
+			"2026-11-05 の朝会の報告を読めませんでした。",
+		]);
 	});
 
 	it("hook が止めた操作は 1 投稿にまとめ、許可を待つ", async () => {
